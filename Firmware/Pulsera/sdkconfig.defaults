@@ -1,13 +1,22 @@
-# Placa: Seeed XIAO ESP32-C3
 CONFIG_IDF_TARGET="esp32c3"
 
-# Bluetooth con el stack NimBLE (más ligero que Bluedroid), solo BLE
 CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 
-# Potencia de transmisión BLE al máximo del C3 (+20 dBm): más alcance para que la oigan 3 nodos.
-# Por defecto es +9 dBm. Cuesta algo más de batería (se mide en la prueba de autonomía).
 CONFIG_BT_CTRL_DFT_TX_POWER_LEVEL_P20=y
 
-# El XIAO no tiene chip USB-serie: los mensajes salen por el USB nativo del C3
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=3
+CONFIG_BT_CTRL_MODEM_SLEEP=y
+CONFIG_BT_CTRL_MODEM_SLEEP_MODE_1=y
+CONFIG_BT_CTRL_LPCLK_SEL_MAIN_XTAL=y
+CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
+CONFIG_ESP_PHY_MAC_BB_PD=y
+CONFIG_PM_SLP_DISABLE_GPIO=y
+CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
+
+CONFIG_ESP_TASK_WDT_PANIC=y

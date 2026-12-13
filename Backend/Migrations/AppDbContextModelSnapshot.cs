@@ -247,15 +247,126 @@ namespace SafeBand.api.Migrations
                     b.ToTable("Alumnos");
                 });
 
+            modelBuilder.Entity("SafeBand.api.Models.AsignacionPulsera", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AlumnoId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("AsignadaPorId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTime?>("Fin")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("Inicio")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LiberadaPorId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("Motivo")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int>("PulseraId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AlumnoId");
+
+                    b.HasIndex("AsignadaPorId");
+
+                    b.HasIndex("LiberadaPorId");
+
+                    b.HasIndex("PulseraId", "Fin");
+
+                    b.ToTable("AsignacionesPulsera", (string)null);
+                });
+
+            modelBuilder.Entity("SafeBand.api.Models.AutorizacionRecogida", b =>
+                {
+                    b.Property<int>("PersonaId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("AlumnoId")
+                        .HasColumnType("int");
+
+                    b.HasKey("PersonaId", "AlumnoId");
+
+                    b.HasIndex("AlumnoId");
+
+                    b.ToTable("AutorizacionesRecogida", (string)null);
+                });
+
+            modelBuilder.Entity("SafeBand.api.Models.Busqueda", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AlumnoId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("Fin")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("IniciadaPorId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTime>("Inicio")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Origen")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("TerminadaPorId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AlumnoId");
+
+                    b.HasIndex("IniciadaPorId");
+
+                    b.HasIndex("TerminadaPorId");
+
+                    b.HasIndex("Fin", "AlumnoId");
+
+                    b.ToTable("Busquedas");
+                });
+
             modelBuilder.Entity("SafeBand.api.Models.DatosEscuela", b =>
                 {
                     b.Property<int>("Id")
                         .HasColumnType("int");
 
+                    b.Property<TimeOnly?>("Abre")
+                        .HasColumnType("time");
+
+                    b.Property<TimeOnly?>("Cierra")
+                        .HasColumnType("time");
+
+                    b.Property<TimeOnly?>("Entrada")
+                        .HasColumnType("time");
+
                     b.Property<string>("Nombre")
                         .IsRequired()
                         .HasMaxLength(150)
                         .HasColumnType("nvarchar(150)");
+
+                    b.Property<TimeOnly?>("Salida")
+                        .HasColumnType("time");
 
                     b.Property<string>("Telefono")
                         .HasMaxLength(20)
@@ -298,6 +409,44 @@ namespace SafeBand.api.Migrations
                     b.HasIndex("ZonaId");
 
                     b.ToTable("Grupos");
+                });
+
+            modelBuilder.Entity("SafeBand.api.Models.HorarioAlumno", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AlumnoId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CambiadoEn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CambiadoPorId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("Dia")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<TimeOnly?>("Entrada")
+                        .HasColumnType("time");
+
+                    b.Property<TimeOnly?>("Salida")
+                        .HasColumnType("time");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CambiadoPorId");
+
+                    b.HasIndex("AlumnoId", "Dia")
+                        .IsUnique();
+
+                    b.ToTable("HorariosAlumno", (string)null);
                 });
 
             modelBuilder.Entity("SafeBand.api.Models.Invitacion", b =>
@@ -353,6 +502,9 @@ namespace SafeBand.api.Migrations
 
                     b.Property<bool>("BateriaBaja")
                         .HasColumnType("bit");
+
+                    b.Property<int?>("BateriaMv")
+                        .HasColumnType("int");
 
                     b.Property<int>("NodoId")
                         .HasColumnType("int");
@@ -433,6 +585,65 @@ namespace SafeBand.api.Migrations
                     b.ToTable("Nodos");
                 });
 
+            modelBuilder.Entity("SafeBand.api.Models.PersonaAutorizada", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Activa")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("BloqueadaHasta")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("FallosPin")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("FechaAlta")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Parentesco")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("PinHash")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Telefono")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int?>("TutorId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("UidNfc")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateOnly?>("VigenteHasta")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TutorId");
+
+                    b.HasIndex("UidNfc")
+                        .IsUnique()
+                        .HasFilter("[UidNfc] IS NOT NULL");
+
+                    b.ToTable("PersonasAutorizadas", (string)null);
+                });
+
             modelBuilder.Entity("SafeBand.api.Models.Pulsera", b =>
                 {
                     b.Property<int>("Id")
@@ -446,6 +657,12 @@ namespace SafeBand.api.Migrations
 
                     b.Property<int?>("AlumnoId")
                         .HasColumnType("int");
+
+                    b.Property<DateTime?>("AsignadaDesde")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("DelDia")
+                        .HasColumnType("bit");
 
                     b.Property<DateTime>("FechaAlta")
                         .HasColumnType("datetime2");
@@ -474,6 +691,46 @@ namespace SafeBand.api.Migrations
                         .HasFilter("[UidNfc] IS NOT NULL");
 
                     b.ToTable("Pulseras");
+                });
+
+            modelBuilder.Entity("SafeBand.api.Models.Recogida", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AlumnoId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("Hora")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("PersonaId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RegistradaPorId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("Resultado")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Terminal")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PersonaId");
+
+                    b.HasIndex("RegistradaPorId");
+
+                    b.HasIndex("AlumnoId", "Hora");
+
+                    b.ToTable("Recogidas");
                 });
 
             modelBuilder.Entity("SafeBand.api.Models.Tutor", b =>
@@ -773,6 +1030,83 @@ namespace SafeBand.api.Migrations
                     b.Navigation("Grupo");
                 });
 
+            modelBuilder.Entity("SafeBand.api.Models.AsignacionPulsera", b =>
+                {
+                    b.HasOne("SafeBand.api.Models.Alumno", "Alumno")
+                        .WithMany()
+                        .HasForeignKey("AlumnoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SafeBand.api.Models.Usuario", "AsignadaPor")
+                        .WithMany()
+                        .HasForeignKey("AsignadaPorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SafeBand.api.Models.Usuario", "LiberadaPor")
+                        .WithMany()
+                        .HasForeignKey("LiberadaPorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SafeBand.api.Models.Pulsera", "Pulsera")
+                        .WithMany()
+                        .HasForeignKey("PulseraId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Alumno");
+
+                    b.Navigation("AsignadaPor");
+
+                    b.Navigation("LiberadaPor");
+
+                    b.Navigation("Pulsera");
+                });
+
+            modelBuilder.Entity("SafeBand.api.Models.AutorizacionRecogida", b =>
+                {
+                    b.HasOne("SafeBand.api.Models.Alumno", "Alumno")
+                        .WithMany()
+                        .HasForeignKey("AlumnoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SafeBand.api.Models.PersonaAutorizada", "Persona")
+                        .WithMany("Alumnos")
+                        .HasForeignKey("PersonaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Alumno");
+
+                    b.Navigation("Persona");
+                });
+
+            modelBuilder.Entity("SafeBand.api.Models.Busqueda", b =>
+                {
+                    b.HasOne("SafeBand.api.Models.Alumno", "Alumno")
+                        .WithMany()
+                        .HasForeignKey("AlumnoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SafeBand.api.Models.Usuario", "IniciadaPor")
+                        .WithMany()
+                        .HasForeignKey("IniciadaPorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SafeBand.api.Models.Usuario", "TerminadaPor")
+                        .WithMany()
+                        .HasForeignKey("TerminadaPorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Alumno");
+
+                    b.Navigation("IniciadaPor");
+
+                    b.Navigation("TerminadaPor");
+                });
+
             modelBuilder.Entity("SafeBand.api.Models.Grupo", b =>
                 {
                     b.HasOne("SafeBand.api.Models.Usuario", "Maestro")
@@ -788,6 +1122,24 @@ namespace SafeBand.api.Migrations
                     b.Navigation("Maestro");
 
                     b.Navigation("Zona");
+                });
+
+            modelBuilder.Entity("SafeBand.api.Models.HorarioAlumno", b =>
+                {
+                    b.HasOne("SafeBand.api.Models.Alumno", "Alumno")
+                        .WithMany()
+                        .HasForeignKey("AlumnoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SafeBand.api.Models.Usuario", "CambiadoPor")
+                        .WithMany()
+                        .HasForeignKey("CambiadoPorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Alumno");
+
+                    b.Navigation("CambiadoPor");
                 });
 
             modelBuilder.Entity("SafeBand.api.Models.Invitacion", b =>
@@ -844,6 +1196,16 @@ namespace SafeBand.api.Migrations
                     b.Navigation("Zona");
                 });
 
+            modelBuilder.Entity("SafeBand.api.Models.PersonaAutorizada", b =>
+                {
+                    b.HasOne("SafeBand.api.Models.Tutor", "Tutor")
+                        .WithMany()
+                        .HasForeignKey("TutorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Tutor");
+                });
+
             modelBuilder.Entity("SafeBand.api.Models.Pulsera", b =>
                 {
                     b.HasOne("SafeBand.api.Models.Alumno", "Alumno")
@@ -852,6 +1214,31 @@ namespace SafeBand.api.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Alumno");
+                });
+
+            modelBuilder.Entity("SafeBand.api.Models.Recogida", b =>
+                {
+                    b.HasOne("SafeBand.api.Models.Alumno", "Alumno")
+                        .WithMany()
+                        .HasForeignKey("AlumnoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SafeBand.api.Models.PersonaAutorizada", "Persona")
+                        .WithMany()
+                        .HasForeignKey("PersonaId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SafeBand.api.Models.Usuario", "RegistradaPor")
+                        .WithMany()
+                        .HasForeignKey("RegistradaPorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Alumno");
+
+                    b.Navigation("Persona");
+
+                    b.Navigation("RegistradaPor");
                 });
 
             modelBuilder.Entity("SafeBand.api.Models.TutorAlumno", b =>
@@ -891,6 +1278,11 @@ namespace SafeBand.api.Migrations
                 });
 
             modelBuilder.Entity("SafeBand.api.Models.Grupo", b =>
+                {
+                    b.Navigation("Alumnos");
+                });
+
+            modelBuilder.Entity("SafeBand.api.Models.PersonaAutorizada", b =>
                 {
                     b.Navigation("Alumnos");
                 });

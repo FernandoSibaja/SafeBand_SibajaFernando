@@ -14,8 +14,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<TutorAlumno> TutoresAlumnos => Set<TutorAlumno>();
     public DbSet<Invitacion> Invitaciones => Set<Invitacion>();
     public DbSet<Pulsera> Pulseras => Set<Pulsera>();
+    public DbSet<AsignacionPulsera> AsignacionesPulsera => Set<AsignacionPulsera>();
+    public DbSet<HorarioAlumno> HorariosAlumno => Set<HorarioAlumno>();
     public DbSet<LecturaBle> LecturasBle => Set<LecturaBle>();
     public DbSet<Alerta> Alertas => Set<Alerta>();
+    public DbSet<Busqueda> Busquedas => Set<Busqueda>();
+    public DbSet<PersonaAutorizada> PersonasAutorizadas => Set<PersonaAutorizada>();
+    public DbSet<AutorizacionRecogida> AutorizacionesRecogida => Set<AutorizacionRecogida>();
+    public DbSet<Recogida> Recogidas => Set<Recogida>();
     public DbSet<DatosEscuela> DatosEscuela => Set<DatosEscuela>();
 
     // Reglas extra que EF no puede adivinar por convención
@@ -125,12 +131,34 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
                 .OnDelete(DeleteBehavior.SetNull);
         });
 
+        modelBuilder.Entity<AsignacionPulsera>(e =>
+        {
+            e.ToTable("AsignacionesPulsera");
+            e.Property(a => a.Motivo).HasConversion<string>().HasMaxLength(20);
+            // Historial: no se borra en cascada
+            e.HasOne(a => a.Pulsera).WithMany().HasForeignKey(a => a.PulseraId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(a => a.Alumno).WithMany().HasForeignKey(a => a.AlumnoId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(a => a.AsignadaPor).WithMany().HasForeignKey(a => a.AsignadaPorId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(a => a.LiberadaPor).WithMany().HasForeignKey(a => a.LiberadaPorId).OnDelete(DeleteBehavior.Restrict);
+            // "¿Cuál es la asignación abierta de esta pulsera?"
+            e.HasIndex(a => new { a.PulseraId, a.Fin });
+        });
+
         modelBuilder.Entity<DatosEscuela>(e =>
         {
             e.ToTable("DatosEscuela");
             e.Property(d => d.Id).ValueGeneratedNever();   // siempre la fila 1
             e.Property(d => d.Nombre).HasMaxLength(150);
             e.Property(d => d.Telefono).HasMaxLength(20);
+        });
+
+        modelBuilder.Entity<HorarioAlumno>(e =>
+        {
+            e.ToTable("HorariosAlumno");
+            e.Property(h => h.Dia).HasConversion<string>().HasMaxLength(10);
+            e.HasIndex(h => new { h.AlumnoId, h.Dia }).IsUnique();   // una fila por día
+            e.HasOne(h => h.Alumno).WithMany().HasForeignKey(h => h.AlumnoId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(h => h.CambiadoPor).WithMany().HasForeignKey(h => h.CambiadoPorId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Alerta>(e =>
@@ -143,6 +171,49 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             e.HasOne(a => a.DesactivadaPor).WithMany().HasForeignKey(a => a.DesactivadaPorId).OnDelete(DeleteBehavior.Restrict);
             // "¿Tiene este alumno una alerta activa?" se pregunta con cada lectura
             e.HasIndex(a => new { a.AlumnoId, a.Tipo, a.Fin });
+        });
+
+        modelBuilder.Entity<PersonaAutorizada>(e =>
+        {
+            e.ToTable("PersonasAutorizadas");
+            e.Property(p => p.Nombre).HasMaxLength(150);
+            e.Property(p => p.Parentesco).HasMaxLength(50);
+            e.Property(p => p.Telefono).HasMaxLength(20);
+            e.Property(p => p.PinHash).HasMaxLength(200);
+            e.Property(p => p.UidNfc).HasMaxLength(32);
+            e.HasIndex(p => p.UidNfc).IsUnique().HasFilter("[UidNfc] IS NOT NULL");
+            e.HasOne(p => p.Tutor).WithMany().HasForeignKey(p => p.TutorId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<AutorizacionRecogida>(e =>
+        {
+            e.ToTable("AutorizacionesRecogida");
+            e.HasKey(a => new { a.PersonaId, a.AlumnoId });
+            e.HasOne(a => a.Persona).WithMany(p => p.Alumnos).HasForeignKey(a => a.PersonaId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(a => a.Alumno).WithMany().HasForeignKey(a => a.AlumnoId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Recogida>(e =>
+        {
+            e.Property(r => r.Resultado).HasConversion<string>().HasMaxLength(20);
+            e.Property(r => r.Terminal).HasMaxLength(50);
+            // Historial: no se borra en cascada
+            e.HasOne(r => r.Alumno).WithMany().HasForeignKey(r => r.AlumnoId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(r => r.Persona).WithMany().HasForeignKey(r => r.PersonaId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(r => r.RegistradaPor).WithMany().HasForeignKey(r => r.RegistradaPorId).OnDelete(DeleteBehavior.Restrict);
+            // "¿Ya lo recogieron hoy?"
+            e.HasIndex(r => new { r.AlumnoId, r.Hora });
+        });
+
+        modelBuilder.Entity<Busqueda>(e =>
+        {
+            e.Property(b => b.Origen).HasConversion<string>().HasMaxLength(20);
+            // Historial: no se borran en cascada
+            e.HasOne(b => b.Alumno).WithMany().HasForeignKey(b => b.AlumnoId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(b => b.IniciadaPor).WithMany().HasForeignKey(b => b.IniciadaPorId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(b => b.TerminadaPor).WithMany().HasForeignKey(b => b.TerminadaPorId).OnDelete(DeleteBehavior.Restrict);
+            // "¿Qué pulseras están en búsqueda?" se pregunta con cada lectura
+            e.HasIndex(b => new { b.Fin, b.AlumnoId });
         });
 
         modelBuilder.Entity<LecturaBle>(e =>

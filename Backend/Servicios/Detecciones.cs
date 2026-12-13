@@ -14,8 +14,7 @@ public static class Detecciones
 
     public static async Task<Contexto> CargarContexto(AppDbContext db, IConfiguration config)
     {
-        var calibracion = new Ubicacion.Calibracion(
-            config.GetValue("Ubicacion:Rssi1m", -84.3), config.GetValue("Ubicacion:N", 1.49));
+        var calibracion = Ubicacion.Calibracion.De(config);
 
         var filas = await db.Zonas.AsNoTracking().Where(z => z.Activa)
             .Select(z => new { z.Id, z.Nombre, z.Tipo, z.Ubicacion, TieneNodos = z.Nodos.Any(n => n.Activo),
@@ -32,7 +31,7 @@ public static class Detecciones
     public static async Task<Dictionary<int, UltimaDeteccion>> Ultimas(AppDbContext db, List<int> alumnoIds, Contexto ctx)
     {
         if (alumnoIds.Count == 0) return [];
-        var segundos = -Ubicacion.Simultaneas.TotalSeconds;
+        var segundos = -2 * Ubicacion.Simultaneas.TotalSeconds;   // la ventana actual y la anterior (histéresis)
         var masRecientes = db.LecturasBle
             .Where(l => l.AlumnoId != null && alumnoIds.Contains(l.AlumnoId.Value))
             .GroupBy(l => l.AlumnoId)
@@ -45,23 +44,32 @@ public static class Detecciones
 
         var resultado = new Dictionary<int, UltimaDeteccion>();
         foreach (var grupo in filas.GroupBy(f => f.AlumnoId!.Value))
-            resultado[grupo.Key] = Armar(grupo.Key, grupo.Select(ALectura).OrderBy(l => l.Hora).ToList(), ctx);
+            resultado[grupo.Key] = Armar(grupo.Key, grupo.Select(ALectura).OrderBy(l => l.Hora).ToList(), Ubicacion.Simultaneas, ctx);
         return resultado;
     }
-    public static async Task<UltimaDeteccion?> Ultima(AppDbContext db, int alumnoId, Contexto ctx)
+    /// <summary>ventana: cuántos segundos antes de la última lectura se juntan (30 s normal; 8 s en el modo búsqueda).
+    /// Se lee el doble para comparar con la ventana anterior y no brincar de cuarto (Ubicacion.Estabilizar).</summary>
+    public static async Task<UltimaDeteccion?> Ultima(AppDbContext db, int alumnoId, Contexto ctx, TimeSpan? ventana = null)
     {
         var horaUltima = await db.LecturasBle.AsNoTracking()
             .Where(l => l.AlumnoId == alumnoId)
             .MaxAsync(l => (DateTime?)l.Timestamp);
         if (horaUltima is null) return null;
 
-        return Armar(alumnoId, await Lecturas(db, alumnoId, horaUltima.Value - Ubicacion.Simultaneas), ctx);
+        var v = ventana ?? Ubicacion.Simultaneas;
+        return Armar(alumnoId, await Lecturas(db, alumnoId, horaUltima.Value - 2 * v, 400), v, ctx);
     }
 
-    private static UltimaDeteccion Armar(int alumnoId, List<Ubicacion.Lectura> recientes, Contexto ctx)
+    private static UltimaDeteccion Armar(int alumnoId, List<Ubicacion.Lectura> lecturas, TimeSpan ventana, Contexto ctx)
     {
+        var corte = lecturas.Max(x => x.Hora) - ventana;
+        var recientes = lecturas.Where(x => x.Hora >= corte).ToList();
+        var previas = lecturas.Where(x => x.Hora < corte).ToList();
         var l = Ubicacion.MasFuerte(recientes);
         var d = Ubicacion.Decidir(recientes, ctx.Zonas, ctx.Calibracion, ctx.AnchoPlano, ctx.AltoPlano);
+        if (previas.Count > 0)
+            d = Ubicacion.Estabilizar(Ubicacion.Decidir(previas, ctx.Zonas, ctx.Calibracion, ctx.AnchoPlano, ctx.AltoPlano),
+                d, recientes, ctx.Zonas);
         var p = d.Posicion;
         return new UltimaDeteccion(d.ZonaId, d.Zona, l.Rssi, l.Puesta, ctx.ConSos.Contains(alumnoId), l.BateriaBaja, l.Hora, d.Cerca, d.Metodo,
             p is null ? null : new PosicionEstimada(p.X, p.Y, p.Radio, p.Nodos));

@@ -4,12 +4,23 @@ namespace SafeBand.api.Servicios;
 public static class Ubicacion
 {
 
-    public static readonly TimeSpan Simultaneas = TimeSpan.FromSeconds(15);
+    // Lecturas que se juntan para decidir dónde está: los nodos mandan cada 10 s, así que en 30 s cada nodo
+    // aporta ~3 lecturas y se promedian (el RSSI brinca ±5–10 dB aunque la pulsera no se mueva).
+    public static readonly TimeSpan Simultaneas = TimeSpan.FromSeconds(30);
 
     public record Lectura(DateTime Hora, int ZonaId, string Zona, int Rssi, int UmbralRssi, bool Puesta, bool Sos, bool BateriaBaja,
         int NodoId = 0, double? NodoX = null, double? NodoY = null);
 
-    public record Calibracion(double Rssi1m, double N);
+    public record Calibracion(double Rssi1m, double N)
+    {
+        // Única calibración por defecto (pulsera en la muñeca, antena externa, prueba del 2026-11-16).
+        // appsettings.json → "Ubicacion" puede cambiarla; si falta, se usa esta. Ver CHECKLIST punto 2.
+        public static readonly Calibracion PorDefecto = new(-38.8, 3.6);
+
+        public static Calibracion De(IConfiguration config) => new(
+            config.GetValue("Ubicacion:Rssi1m", PorDefecto.Rssi1m),
+            config.GetValue("Ubicacion:N", PorDefecto.N));
+    }
 
     public record Posicion(double X, double Y, double Radio, int Nodos);
 
@@ -50,31 +61,15 @@ public static class Ubicacion
         }
         else
         {
-            
+            // Centroide ponderado: promedio de las posiciones de los nodos, pesando más al que mejor la oye
+            // (peso = 1/d²). Con el RSSI brincando ±10 dB es más estable que buscar dónde se cruzan los círculos
+            // (esa búsqueda se iba a la solución "en espejo" fuera de la casa). Siempre queda entre los nodos.
             double sw = 0;
             x = y = 0;
             foreach (var n in nodos) { var w = 1 / (n.D * n.D); x += w * n.X; y += w * n.Y; sw += w; }
             x /= sw; y /= sw;
-            for (var i = 0; i < 30; i++)
-            {
-                double a11 = 0, a12 = 0, a22 = 0, b1 = 0, b2 = 0;
-                foreach (var n in nodos)
-                {
-                    var dx = x - n.X; var dy = y - n.Y;
-                    var dist = Math.Max(Math.Sqrt(dx * dx + dy * dy), 1e-6);
-                    var (jx, jy) = (dx / dist, dy / dist);
-                    var r = dist - n.D;
-                    var w = 1 / (n.D * n.D);
-                    a11 += w * jx * jx; a12 += w * jx * jy; a22 += w * jy * jy;
-                    b1 += w * jx * r; b2 += w * jy * r;
-                }
-                var det = a11 * a22 - a12 * a12;
-                if (Math.Abs(det) < 1e-12) break;          
-                var px = (a22 * b1 - a12 * b2) / det;
-                var py = (a11 * b2 - a12 * b1) / det;
-                x -= px; y -= py;
-                if (px * px + py * py < 1e-6) break;
-            }
+
+            // Incertidumbre: qué tan lejos queda el punto de lo que dice cada distancia
             double suma = 0, pesos = 0;
             foreach (var n in nodos)
             {
@@ -126,15 +121,57 @@ public static class Ubicacion
         return new Decision(fuerte.ZonaId, fuerte.Zona, "Nodo", false, p);
     }
 
+    // Histéresis: para cambiar de cuarto, el nodo nuevo debe oírla al menos 5 dB mejor que el mejor nodo del
+    // cuarto anterior (o ganar dos ventanas seguidas). En triangulación, el punto debe salir más de 1 m del cuarto.
+    private const double MargenCambioDb = 5, MargenCambioMetros = 1;
+
+    /// <summary>
+    /// Evita los brincos entre cuartos: "anterior" es la decisión de la ventana previa y "actual" la de la última.
+    /// Si no hay una razón clara para cambiar, se queda en el cuarto anterior. El punto se promedia con el anterior.
+    /// </summary>
+    public static Decision Estabilizar(Decision anterior, Decision actual, IReadOnlyCollection<Lectura> grupoActual,
+        IReadOnlyDictionary<int, ZonaInfo> zonas)
+    {
+        var punto = Suavizar(anterior.Posicion, actual.Posicion);
+        if (actual.ZonaId == anterior.ZonaId || actual.Cerca || anterior.Cerca) return actual with { Posicion = punto };
+
+        bool seQueda;
+        if (actual.Metodo == "Triangulacion" && actual.Posicion is { } p
+            && zonas.TryGetValue(anterior.ZonaId, out var za) && za.X is not null)
+        {
+            seQueda = Lejania(za, p.X, p.Y) <= MargenCambioMetros;
+        }
+        else
+        {
+            // Mejor promedio de RSSI por zona en la última ventana
+            var porZona = grupoActual
+                .GroupBy(l => (l.ZonaId, l.NodoId))
+                .Select(g => (g.Key.ZonaId, Promedio: g.Average(l => l.Rssi)))
+                .GroupBy(n => n.ZonaId)
+                .ToDictionary(g => g.Key, g => g.Max(n => n.Promedio));
+            seQueda = porZona.TryGetValue(anterior.ZonaId, out var rssiAnterior)
+                && porZona.TryGetValue(actual.ZonaId, out var rssiNueva)
+                && rssiNueva - rssiAnterior < MargenCambioDb;
+        }
+        return seQueda ? anterior with { Posicion = punto } : actual with { Posicion = punto };
+    }
+
+    private static Posicion? Suavizar(Posicion? anterior, Posicion? actual) =>
+        anterior is null || actual is null ? actual
+            : new Posicion(Math.Round((anterior.X + actual.X) / 2, 1), Math.Round((anterior.Y + actual.Y) / 2, 1),
+                Math.Max(anterior.Radio, actual.Radio), actual.Nodos);
+
+    private static double Lejania(ZonaInfo z, double x, double y)
+    {
+        var dx = Math.Max(Math.Max(z.X!.Value - x, 0), x - (z.X.Value + z.Ancho!.Value));
+        var dy = Math.Max(Math.Max(z.Y!.Value - y, 0), y - (z.Y.Value + z.Alto!.Value));
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
     public static ZonaInfo? ZonaDelPunto(Posicion p, IEnumerable<ZonaInfo> zonas)
     {
         var candidatas = zonas.Where(z => z.X is not null && !(z.Modo == ModoUbicacion.PorNodo && z.TieneNodos)).ToList();
-        double Lejania(ZonaInfo z)
-        {
-            var dx = Math.Max(Math.Max(z.X!.Value - p.X, 0), p.X - (z.X.Value + z.Ancho!.Value));
-            var dy = Math.Max(Math.Max(z.Y!.Value - p.Y, 0), p.Y - (z.Y.Value + z.Alto!.Value));
-            return Math.Sqrt(dx * dx + dy * dy);
-        }
+        double Lejania(ZonaInfo z) => Ubicacion.Lejania(z, p.X, p.Y);
 
         var dentro = candidatas.Where(z => Lejania(z) == 0).MinBy(z => z.Ancho!.Value * z.Alto!.Value);
         if (dentro is not null) return dentro;
@@ -142,9 +179,18 @@ public static class Ubicacion
         return cercana is not null && Lejania(cercana) <= p.Radio ? cercana : null;
     }
 
+    /// <summary>
+    /// El nodo que mejor oye a la pulsera, por el PROMEDIO de sus lecturas en el grupo (no por un pico suelto).
+    /// Devuelve una lectura de ese nodo con el RSSI promedio y el estado (puesta, SOS, batería) más reciente.
+    /// </summary>
     public static Lectura MasFuerte(IReadOnlyCollection<Lectura> grupo)
     {
-        var fuerte = grupo.OrderByDescending(l => l.Rssi).ThenByDescending(l => l.Hora).First();
+        var porNodo = grupo
+            .GroupBy(l => (l.NodoId, l.ZonaId))
+            .Select(g => (Ultima: g.MaxBy(l => l.Hora)!, Promedio: g.Average(l => l.Rssi)))
+            .OrderByDescending(n => n.Promedio).ThenByDescending(n => n.Ultima.Hora)
+            .First();
+        var fuerte = porNodo.Ultima with { Rssi = (int)Math.Round(porNodo.Promedio) };
         var reciente = grupo.MaxBy(l => l.Hora)!;
         return fuerte with
         {

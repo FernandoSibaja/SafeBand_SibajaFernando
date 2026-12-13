@@ -1,0 +1,78 @@
+menu "SafeBand - Terminal de recogida"
+
+    config TERMINAL_ID
+        string "Nombre de la terminal"
+        default "salida-1"
+        help
+            Aparece en el historial de recogidas ("Terminal salida-1").
+
+    config TERMINAL_CLAVE
+        string "Clave de la terminal"
+        default ""
+        help
+            Debe ser igual a Terminal:Clave del servidor (user-secrets en local,
+            appsettings.Production.json en la nube). Se guarda solo en sdkconfig,
+            que NO se sube a GitHub.
+
+    config TERMINAL_WIFI_SSID
+        string "Nombre de la red WiFi (SSID)"
+        default ""
+
+    config TERMINAL_WIFI_PASSWORD
+        string "Contraseña del WiFi"
+        default ""
+
+    config TERMINAL_API_URL
+        string "Dirección de la API (sin / al final)"
+        default "https://safeband-sibaja.runasp.net"
+        help
+            Nube: https://safeband-sibaja.runasp.net
+            Local (pruebas): http://<IP-de-tu-PC>:5213
+
+    menu "Pines"
+        config PIN_SDA
+            int "I2C SDA (PN532 y pantalla)"
+            default 21
+        config PIN_SCL
+            int "I2C SCL (PN532 y pantalla)"
+            default 22
+        config LCD_DIRECCION
+            hex "Dirección I2C de la pantalla (0x27 o 0x3F)"
+            default 0x27
+            help
+                Al arrancar, el monitor serie lista los dispositivos I2C que encontró.
+        config PIN_FILA1
+            int "Teclado: fila 1 (1 2 3)"
+            default 32
+        config PIN_FILA2
+            int "Teclado: fila 2 (4 5 6)"
+            default 33
+        config PIN_FILA3
+            int "Teclado: fila 3 (7 8 9)"
+            default 25
+        config PIN_FILA4
+            int "Teclado: fila 4 (* 0 #)"
+            default 26
+        config PIN_COL1
+            int "Teclado: columna 1 (1 4 7 *)"
+            default 27
+        config PIN_COL2
+            int "Teclado: columna 2 (2 5 8 0)"
+            default 14
+        config PIN_COL3
+            int "Teclado: columna 3 (3 6 9 #)"
+            default 13
+        config PIN_LED_RGB
+            int "LED RGB WS2812B (pin DIN / IN)"
+            default 4
+        config LED_BRILLO
+            int "Brillo del LED RGB (1-255)"
+            default 80
+            range 1 255
+        config PIN_BUZZER
+            int "Buzzer (-1 = no hay)"
+            default -1
+            range -1 39
+    endmenu
+
+endmenu

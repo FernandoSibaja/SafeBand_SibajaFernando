@@ -14,7 +14,9 @@ public record GuardarPulseraRequest(
     [property: StringLength(40, ErrorMessage = "El campo 'uidNfc' es demasiado largo.")]
     string? UidNfc = null,
 
-    int? AlumnoId = null);
+    int? AlumnoId = null,
+
+    bool DelDia = false);   // pulsera del día (se asigna cada mañana) en vez de fija
 
 
 public record AsignarPulseraRequest(int? AlumnoId);
@@ -28,4 +30,31 @@ public record PulseraResponse(
     DateTime FechaAlta,
     DateTime? UltimaLectura,
     int? AlumnoId,
-    string? Alumno);   
+    string? Alumno,
+    bool DelDia);   
+
+
+// ---------- Pulseras del día ----------
+
+public record PulserasDelDiaResponse(
+    List<PulseraDelDiaResponse> Pulseras,
+    List<AlumnoSinPulsera> AlumnosSinPulsera);   // los que todavía no traen pulsera hoy (ni fija ni del día)
+
+public record PulseraDelDiaResponse(
+    int Id,
+    string IdentificadorBle,
+    bool TieneSticker,
+    int? AlumnoId,
+    string? Alumno,
+    string? Grupo,
+    DateTime? AsignadaDesde,
+    DateTime? UltimaLectura);
+
+public record AlumnoSinPulsera(int Id, string Nombre, string? Grupo, string? Matricula);
+
+// La pulsera se indica por su Id o por el UID de su sticker (leído en la terminal)
+public record AsignarDelDiaRequest(
+    int? PulseraId,
+    string? Uid,
+    [property: Required(ErrorMessage = "Elige al alumno.")]
+    int? AlumnoId);

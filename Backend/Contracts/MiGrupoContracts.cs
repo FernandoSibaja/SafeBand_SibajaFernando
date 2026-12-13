@@ -13,4 +13,5 @@ public record AlumnoDeMiGrupo(
     int Id,
     string Nombre,
     string? Pulsera,                
-    UltimaDeteccion? Ultima);        
+    UltimaDeteccion? Ultima,
+    HorarioHoy? Horario = null);     // null en fin de semana

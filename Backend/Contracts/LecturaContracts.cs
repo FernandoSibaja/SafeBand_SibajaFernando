@@ -21,6 +21,9 @@ public record CrearLecturaRequest(
 
     bool SosCancelado = false,
 
+    // Voltaje de la batería que mide la pulsera (opcional: el firmware anterior no lo manda)
+    [property: Range(2000, 5100, ErrorMessage = "El campo 'bateriaMv' debe estar entre 2000 y 5100 mV.")]
+    int? BateriaMv = null,
 
     DateTimeOffset? Timestamp = null);
 
@@ -36,4 +39,5 @@ public record LecturaResponse(
     bool Puesta,
     bool Sos,
     bool BateriaBaja,
-    DateTime Timestamp);
+    DateTime Timestamp,
+    int? BateriaMv);

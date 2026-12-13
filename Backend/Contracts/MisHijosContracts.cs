@@ -7,7 +7,8 @@ public record MiHijoResponse(
     string? Parentesco,
     string? Pulsera,                 
     UltimaDeteccion? Ultima,
-    List<TramoRecorrido> Recorrido); 
+    List<TramoRecorrido> Recorrido,
+    HorarioHoy? Horario = null);     // su horario de hoy; null en fin de semana
 
 
 public record UltimaDeteccion(

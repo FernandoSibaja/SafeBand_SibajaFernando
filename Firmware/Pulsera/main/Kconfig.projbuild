@@ -7,8 +7,17 @@ menu "SafeBand - Pulsera"
             Nombre que la pulsera anuncia por BLE. Debe existir en la tabla Pulseras
             (campo IdentificadorBle) para que la API acepte sus lecturas.
 
+    config SAFEBAND_REED
+        bool "Detectar si se quita la pulsera (reed switch en GPIO4)"
+        default n
+        help
+            Apagado (carcasa v3 con correa de reloj normal): no hay reed, la pulsera siempre se
+            reporta como puesta y no se usa GPIO4. Así nunca se abre la alerta de "pulsera quitada".
+            Encendido: GPIO4 lee un reed switch que se cierra con el imán del broche.
+
     config SAFEBAND_REED_NIVEL_PUESTA
         int "Nivel de GPIO4 cuando la pulsera está PUESTA (0 o 1)"
+        depends on SAFEBAND_REED
         range 0 1
         default 0
         help
@@ -17,6 +26,16 @@ menu "SafeBand - Pulsera"
                 cierra con el imán del broche, o jumper a GND).
             1 = la pulsera está puesta cuando GPIO4 está en alto.
             Si al acercar el imán el estado sale al revés, cambia este valor.
+
+    config SAFEBAND_AHORRO_ENERGIA
+        bool "Ahorro de energía (light sleep entre anuncios)"
+        depends on PM_ENABLE && FREERTOS_USE_TICKLESS_IDLE
+        default y
+        help
+            El chip se duerme cuando no tiene nada que hacer y despierta para cada anuncio BLE
+            y para revisar el botón (y el reed, si lo hay) 4 veces por segundo. Los nodos la ven igual.
+            Mientras duerme, el monitor serie por USB se desconecta: apágalo para depurar
+            con idf.py monitor.
 
     config SAFEBAND_MEDIR_BATERIA
         bool "Medir la batería (requiere el divisor de 2 x 100 kOhm en GPIO3)"

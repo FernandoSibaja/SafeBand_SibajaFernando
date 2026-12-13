@@ -19,6 +19,9 @@ public class Alerta
 public enum TipoAlerta
 {
     Sos,
+    PulseraQuitada,
+    SinSenal,
+    SalidaSinRecogida,
 }
 
 public enum OrigenDesactivacion

@@ -9,7 +9,7 @@ public class Invitacion
     public string? UsuarioId { get; set; }
     public Usuario? Usuario { get; set; }
     public string CodigoHash { get; set; } = string.Empty;
-    public DateTimz Creada { get; set; }
+    public DateTime Creada { get; set; }
     public DateTime Expira { get; set; }
     public DateTime? UsadaEn { get; set; }
 }

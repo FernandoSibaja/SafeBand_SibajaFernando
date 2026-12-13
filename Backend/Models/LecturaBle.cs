@@ -24,6 +24,7 @@ public class LecturaBle
     public bool Puesta { get; set; } = true;   
     public bool Sos { get; set; }              
     public bool BateriaBaja { get; set; }     
+    public int? BateriaMv { get; set; }        // voltaje de la batería; null si la pulsera no lo manda
 
     public DateTime Timestamp { get; set; }
 }

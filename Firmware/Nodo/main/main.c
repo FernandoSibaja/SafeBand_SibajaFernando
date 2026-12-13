@@ -1,24 +1,8 @@
-/*
- * SafeBand · Nodo receptor (ESP32 clásico)
- *
- * Escanea anuncios BLE de pulseras (nombre "SB-xxxx"), promedia el RSSI de cada
- * una durante una ventana (por defecto 10 s) y manda UNA lectura por pulsera a
- * la API por WiFi (HTTP POST /api/lecturas).
- * Si una pulsera anuncia SOS (o que lo canceló), se manda de inmediato sin esperar la ventana.
- *
- * Tareas:
- *   NimBLE (host)   -> recibe anuncios y los acumula en la tabla
- *   tarea_ventana   -> cada ventana saca los promedios y los pone en la cola
- *   tarea_envio     -> saca de la cola y hace el POST a la API
- *
- * Formato del manufacturer data de la pulsera (4 bytes):
- *   FF FF 01 EE   EE: bit0 = puesta, bit1 = SOS, bit2 = batería baja, bit3 = SOS cancelado
- */
-
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -39,36 +23,36 @@
 
 static const char *TAG = "nodo";
 
-// ---------- Ajustes ----------
 #define PREFIJO_PULSERA      "SB-"
 #define MAX_PULSERAS         16
 #define ID_MAX               16
-#define COOLDOWN_SOS_MS      5000    // mínimo entre dos avisos SOS de la misma pulsera
-#define TIMEOUT_HTTP_MS      10000   // la nube está en Europa y el HTTPS agrega el saludo TLS
+#define COOLDOWN_SOS_MS      5000
+#define TIMEOUT_HTTP_MS      10000
 #define TAM_COLA             16
+#define BUSQUEDA_VIGENCIA_MS 30000
+#define LISTA_BUSQUEDA_MAX   160
 
-// Bits de estado (iguales a los de la pulsera)
 #define BIT_PUESTA        (1 << 0)
 #define BIT_SOS           (1 << 1)
 #define BIT_BATERIA_BAJA  (1 << 2)
 #define BIT_SOS_CANCELADO (1 << 3)
 
-// ---------- Datos ----------
 typedef struct {
     char pulsera[ID_MAX];
     int rssi;
     uint8_t estado;
+    uint8_t bateria;
 } lectura_t;
 
-// Acumulador por pulsera: suma de RSSI y cuántas lecturas van en la ventana
 typedef struct {
     bool usada;
     char id[ID_MAX];
     int32_t suma;
     int cuenta;
-    uint8_t estado;          // último estado recibido
-    uint8_t ultimo_urgente;  // bits SOS / SOS cancelado del último aviso inmediato
-    TickType_t ultimo_sos;   // cuándo se mandó el último aviso inmediato
+    uint8_t estado;
+    uint8_t bateria;
+    uint8_t ultimo_urgente;
+    TickType_t ultimo_sos;
 } acumulador_t;
 
 static acumulador_t tabla[MAX_PULSERAS];
@@ -79,12 +63,15 @@ static EventGroupHandle_t eventos_wifi;
 
 static uint8_t tipo_direccion;
 
+static char lista_busqueda[LISTA_BUSQUEDA_MAX + 2] = ",";
+static TickType_t busqueda_hasta = 0;
+static SemaphoreHandle_t mutex_busqueda;
+
+static char encabezado_busqueda[LISTA_BUSQUEDA_MAX];
+static bool encabezado_visto;
+
 static void iniciar_escaneo(void);
 
-// ============================================================
-// WiFi
-// ============================================================
-// Traduce el código de desconexión a algo que se pueda entender
 static const char *motivo_wifi(uint8_t motivo)
 {
     switch (motivo) {
@@ -141,32 +128,73 @@ static void wifi_iniciar(void)
     ESP_ERROR_CHECK(esp_wifi_start());
 }
 
-// ============================================================
-// Envío a la API
-// ============================================================
+static void actualizar_busqueda(const char *valor)
+{
+    char nueva[sizeof(lista_busqueda)];
+    snprintf(nueva, sizeof(nueva), ",%s,", valor);
+    xSemaphoreTake(mutex_busqueda, portMAX_DELAY);
+    bool cambio = strcmp(nueva, lista_busqueda) != 0;
+    strlcpy(lista_busqueda, nueva, sizeof(lista_busqueda));
+    busqueda_hasta = xTaskGetTickCount() + pdMS_TO_TICKS(BUSQUEDA_VIGENCIA_MS);
+    xSemaphoreGive(mutex_busqueda);
+    if (cambio) {
+        if (valor[0]) ESP_LOGW(TAG, "Modo búsqueda: se mandan cada segundo %s", valor);
+        else          ESP_LOGI(TAG, "Sin búsquedas activas: ventana normal");
+    }
+}
+
+static bool en_busqueda(const char *id)
+{
+    char aguja[ID_MAX + 2];
+    snprintf(aguja, sizeof(aguja), ",%s,", id);
+    xSemaphoreTake(mutex_busqueda, portMAX_DELAY);
+    bool si = (int32_t)(busqueda_hasta - xTaskGetTickCount()) > 0 && strstr(lista_busqueda, aguja) != NULL;
+    xSemaphoreGive(mutex_busqueda);
+    return si;
+}
+
+static esp_err_t al_evento_http(esp_http_client_event_t *ev)
+{
+    if (ev->event_id == HTTP_EVENT_ON_HEADER && strcasecmp(ev->header_key, "X-Busqueda") == 0) {
+        strlcpy(encabezado_busqueda, ev->header_value, sizeof(encabezado_busqueda));
+        encabezado_visto = true;
+    }
+    return ESP_OK;
+}
+
+static esp_http_client_handle_t cliente = NULL;
+
 static void enviar(const lectura_t *l)
 {
-    char json[256];
+    char bateria[24] = "";
+    if (l->bateria) snprintf(bateria, sizeof(bateria), ",\"bateriaMv\":%d", l->bateria * 20);
+
+    char json[288];
     snprintf(json, sizeof(json),
              "{\"nodo\":\"%s\",\"pulsera\":\"%s\",\"rssi\":%d,"
-             "\"puesta\":%s,\"sos\":%s,\"bateriaBaja\":%s,\"sosCancelado\":%s}",
+             "\"puesta\":%s,\"sos\":%s,\"bateriaBaja\":%s,\"sosCancelado\":%s%s}",
              CONFIG_SAFEBAND_NODO_ID, l->pulsera, l->rssi,
              (l->estado & BIT_PUESTA) ? "true" : "false",
              (l->estado & BIT_SOS) ? "true" : "false",
              (l->estado & BIT_BATERIA_BAJA) ? "true" : "false",
-             (l->estado & BIT_SOS_CANCELADO) ? "true" : "false");
+             (l->estado & BIT_SOS_CANCELADO) ? "true" : "false",
+             bateria);
 
-    esp_http_client_config_t cfg = {
-        .url = CONFIG_SAFEBAND_API_URL,
-        .method = HTTP_METHOD_POST,
-        .timeout_ms = TIMEOUT_HTTP_MS,
-        // HTTPS (nube): verifica el certificado del servidor con los certificados raíz que trae ESP-IDF.
-        // Con una URL http:// (red local) simplemente no se usa.
-        .crt_bundle_attach = esp_crt_bundle_attach,
-    };
-    esp_http_client_handle_t cliente = esp_http_client_init(&cfg);
-    esp_http_client_set_header(cliente, "Content-Type", "application/json");
+    if (cliente == NULL) {
+        esp_http_client_config_t cfg = {
+            .url = CONFIG_SAFEBAND_API_URL,
+            .method = HTTP_METHOD_POST,
+            .timeout_ms = TIMEOUT_HTTP_MS,
+            .event_handler = al_evento_http,
+            .keep_alive_enable = true,
+
+            .crt_bundle_attach = esp_crt_bundle_attach,
+        };
+        cliente = esp_http_client_init(&cfg);
+        esp_http_client_set_header(cliente, "Content-Type", "application/json");
+    }
     esp_http_client_set_post_field(cliente, json, strlen(json));
+    encabezado_visto = false;
 
     int64_t inicio = esp_timer_get_time();
     esp_err_t err = esp_http_client_perform(cliente);
@@ -177,13 +205,15 @@ static void enviar(const lectura_t *l)
         if (estado == 201) {
             ESP_LOGI(TAG, "OK  %s rssi=%d sos=%d  (%lld ms)", l->pulsera, l->rssi,
                      (l->estado & BIT_SOS) != 0, (long long)ms);
+            actualizar_busqueda(encabezado_visto ? encabezado_busqueda : "");
         } else {
             ESP_LOGW(TAG, "La API rechazó la lectura de %s: HTTP %d", l->pulsera, estado);
         }
     } else {
         ESP_LOGE(TAG, "No se pudo enviar %s: %s", l->pulsera, esp_err_to_name(err));
+        esp_http_client_cleanup(cliente);
+        cliente = NULL;
     }
-    esp_http_client_cleanup(cliente);
 }
 
 static void tarea_envio(void *param)
@@ -199,9 +229,6 @@ static void tarea_envio(void *param)
     }
 }
 
-// ============================================================
-// Acumulación de lecturas BLE
-// ============================================================
 static acumulador_t *buscar_o_crear(const char *id)
 {
     acumulador_t *libre = NULL;
@@ -217,8 +244,7 @@ static acumulador_t *buscar_o_crear(const char *id)
     return libre;
 }
 
-// Se llama por cada anuncio recibido (desde la tarea de NimBLE)
-static void registrar(const char *id, int rssi, uint8_t estado)
+static void registrar(const char *id, int rssi, uint8_t estado, uint8_t bateria)
 {
     bool avisar_sos = false;
 
@@ -228,8 +254,8 @@ static void registrar(const char *id, int rssi, uint8_t estado)
         a->suma += rssi;
         a->cuenta++;
         a->estado = estado;
+        a->bateria = bateria;
 
-        // SOS o "SOS cancelado": sale de inmediato si es nuevo (cambió) o si ya pasó el enfriamiento
         uint8_t urgente = estado & (BIT_SOS | BIT_SOS_CANCELADO);
         if (urgente) {
             TickType_t ahora = xTaskGetTickCount();
@@ -242,9 +268,8 @@ static void registrar(const char *id, int rssi, uint8_t estado)
     }
     xSemaphoreGive(mutex_tabla);
 
-    // El SOS (y su cancelación) no espera la ventana: sale ya, con el RSSI instantáneo
     if (avisar_sos) {
-        lectura_t l = { .rssi = rssi, .estado = estado };
+        lectura_t l = { .rssi = rssi, .estado = estado, .bateria = bateria };
         strlcpy(l.pulsera, id, ID_MAX);
         if (estado & BIT_SOS) ESP_LOGW(TAG, "¡SOS de %s! Enviando de inmediato", id);
         else                  ESP_LOGW(TAG, "%s canceló su SOS. Enviando de inmediato", id);
@@ -252,47 +277,47 @@ static void registrar(const char *id, int rssi, uint8_t estado)
     }
 }
 
-// Cada ventana: promedio por pulsera -> cola de envío
 static void tarea_ventana(void *param)
 {
-    const TickType_t ventana = pdMS_TO_TICKS(CONFIG_SAFEBAND_VENTANA_S * 1000);
+    int segundos = 0;
 
     while (true) {
-        vTaskDelay(ventana);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        bool fin_ventana = ++segundos >= CONFIG_SAFEBAND_VENTANA_S;
+        if (fin_ventana) segundos = 0;
 
         lectura_t listas[MAX_PULSERAS];
         int n = 0;
 
         xSemaphoreTake(mutex_tabla, portMAX_DELAY);
         for (int i = 0; i < MAX_PULSERAS; i++) {
-            if (tabla[i].usada && tabla[i].cuenta > 0) {
-                strlcpy(listas[n].pulsera, tabla[i].id, ID_MAX);
-                listas[n].rssi = (int)lroundf((float)tabla[i].suma / tabla[i].cuenta);
-                listas[n].estado = tabla[i].estado;
-                ESP_LOGI(TAG, "Ventana: %s promedio %d dBm (%d anuncios)",
-                         tabla[i].id, listas[n].rssi, tabla[i].cuenta);
-                tabla[i].suma = 0;
-                tabla[i].cuenta = 0;
-                n++;
-            }
+            if (!tabla[i].usada || tabla[i].cuenta == 0) continue;
+            bool rapida = en_busqueda(tabla[i].id);
+            if (!fin_ventana && !rapida) continue;
+
+            strlcpy(listas[n].pulsera, tabla[i].id, ID_MAX);
+            listas[n].rssi = (int)lroundf((float)tabla[i].suma / tabla[i].cuenta);
+            listas[n].estado = tabla[i].estado;
+            listas[n].bateria = tabla[i].bateria;
+            ESP_LOGI(TAG, "%s: %s promedio %d dBm (%d anuncios)", rapida ? "Búsqueda" : "Ventana",
+                     tabla[i].id, listas[n].rssi, tabla[i].cuenta);
+            tabla[i].suma = 0;
+            tabla[i].cuenta = 0;
+            n++;
         }
         xSemaphoreGive(mutex_tabla);
 
-        if (n == 0) ESP_LOGI(TAG, "Ventana sin pulseras cerca");
+        if (fin_ventana && n == 0) ESP_LOGI(TAG, "Ventana sin pulseras cerca");
         for (int i = 0; i < n; i++) xQueueSend(cola_envio, &listas[i], 0);
     }
 }
 
-// ============================================================
-// BLE: escaneo
-// ============================================================
 static int al_evento_gap(struct ble_gap_event *evento, void *arg)
 {
     if (evento->type == BLE_GAP_EVENT_DISC) {
         struct ble_hs_adv_fields campos;
         if (ble_hs_adv_parse_fields(&campos, evento->disc.data, evento->disc.length_data) != 0) return 0;
 
-        // Solo pulseras SafeBand: nombre "SB-..." + manufacturer data FF FF 01 EE
         size_t prefijo = strlen(PREFIJO_PULSERA);
         if (campos.name == NULL || campos.name_len <= prefijo || campos.name_len >= ID_MAX) return 0;
         if (memcmp(campos.name, PREFIJO_PULSERA, prefijo) != 0) return 0;
@@ -302,9 +327,9 @@ static int al_evento_gap(struct ble_gap_event *evento, void *arg)
         char id[ID_MAX];
         memcpy(id, campos.name, campos.name_len);
         id[campos.name_len] = '\0';
-        registrar(id, evento->disc.rssi, campos.mfg_data[3]);
+        registrar(id, evento->disc.rssi, campos.mfg_data[3], campos.mfg_data_len >= 5 ? campos.mfg_data[4] : 0);
     } else if (evento->type == BLE_GAP_EVENT_DISC_COMPLETE) {
-        iniciar_escaneo();   // por si el escaneo termina, se reinicia
+        iniciar_escaneo();
     }
     return 0;
 }
@@ -312,10 +337,10 @@ static int al_evento_gap(struct ble_gap_event *evento, void *arg)
 static void iniciar_escaneo(void)
 {
     struct ble_gap_disc_params p = {0};
-    p.passive = 1;              // la pulsera no responde a escaneos activos
-    p.filter_duplicates = 0;    // queremos TODOS los anuncios para promediar
-    p.itvl = 160;               // 100 ms
-    p.window = 80;              // escucha 50 ms de cada 100 (deja aire al WiFi)
+    p.passive = 1;
+    p.filter_duplicates = 0;
+    p.itvl = 160;
+    p.window = 80;
 
     int rc = ble_gap_disc(tipo_direccion, BLE_HS_FOREVER, &p, al_evento_gap, NULL);
     if (rc != 0) ESP_LOGE(TAG, "No se pudo iniciar el escaneo: %d", rc);
@@ -340,7 +365,6 @@ static void tarea_ble(void *param)
     nimble_port_freertos_deinit();
 }
 
-// ============================================================
 void app_main(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -351,6 +375,7 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
 
     mutex_tabla = xSemaphoreCreateMutex();
+    mutex_busqueda = xSemaphoreCreateMutex();
     cola_envio = xQueueCreate(TAM_COLA, sizeof(lectura_t));
     eventos_wifi = xEventGroupCreate();
 

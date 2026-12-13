@@ -21,6 +21,10 @@ import { vistaMiGrupo } from "./vistas/migrupo.js";
 import { vistaEscuela } from "./vistas/escuela.js";
 import { vistaAlertas } from "./vistas/alertas.js";
 import { vistaDatosEscuela } from "./vistas/datos-escuela.js";
+import { vistaBusqueda } from "./vistas/busqueda.js";
+import { vistaRecogidas } from "./vistas/recogidas.js";
+import { vistaAutorizados } from "./vistas/autorizados.js";
+import { vistaPulserasDia } from "./vistas/pulseras-dia.js";
 
 const raiz = document.getElementById("app");
 
@@ -30,14 +34,19 @@ const SECCIONES = [
     { ruta: "grupo",    titulo: "Mi grupo",        icono: "grupos",   roles: ["Maestro"], vista: vistaMiGrupo },
     { ruta: "escuela",  titulo: "Panel de la escuela", icono: "zonas", roles: ["Administrador"], vista: vistaEscuela },
     { ruta: "alertas",  titulo: "Alertas",         icono: "alerta",   roles: ["Administrador", "Maestro"], vista: vistaAlertas, contador: true },
+    { ruta: "pulseras-dia", titulo: "Pulseras del día", icono: "pulseras", roles: ["Administrador", "Maestro"], vista: vistaPulserasDia },
+    { ruta: "recogidas", titulo: "Recogidas",      icono: "recogida", roles: ["Administrador", "Maestro"], vista: vistaRecogidas },
     { ruta: "vivo",     titulo: "En vivo",         icono: "vivo",     roles: ["Administrador"], vista: vistaVivo },
     { ruta: "alumnos",  titulo: "Alumnos",         icono: "alumnos",  roles: ["Administrador"], vista: vistaAlumnos },
     { ruta: "grupos",   titulo: "Grupos",          icono: "grupos",   roles: ["Administrador"], vista: vistaGrupos },
     { ruta: "pulseras", titulo: "Pulseras",        icono: "pulseras", roles: ["Administrador"], vista: vistaPulseras },
     { ruta: "tutores",  titulo: "Tutores",         icono: "tutores",  roles: ["Administrador"], vista: vistaTutores },
     { ruta: "zonas",    titulo: "Zonas y nodos",   icono: "zonas",    roles: ["Administrador"], vista: vistaZonas },
+    { ruta: "autorizados", titulo: "Autorizados para recoger", icono: "tutores", roles: ["Administrador"], vista: vistaAutorizados },
     { ruta: "personal", titulo: "Personal",        icono: "personal", roles: ["Administrador"], vista: vistaPersonal },
     { ruta: "datos-escuela", titulo: "Datos de la escuela", icono: "escuela", roles: ["Administrador"], vista: vistaDatosEscuela },
+    // Sin lugar en el menú: se llega con "Buscar en vivo" (#/busqueda?alumno=5 o #/busqueda?id=3)
+    { ruta: "busqueda", titulo: "Búsqueda en vivo", icono: "zonas", roles: ["Administrador", "Maestro", "Padre"], vista: vistaBusqueda, oculta: true },
 ];
 
 let usuario = null;          // quién inició sesión (o null)
@@ -132,8 +141,8 @@ function dibujar(mensajeLogin) {
     }
 
     const permitidas = SECCIONES.filter((s) => s.roles.some((r) => usuario.roles.includes(r)));
-    const rutaPedida = location.hash.replace(/^#\//, "");
-    const seccion = permitidas.find((s) => s.ruta === rutaPedida) ?? permitidas[0];
+    const [rutaPedida, consulta = ""] = location.hash.replace(/^#\//, "").split("?");
+    const seccion = permitidas.find((s) => s.ruta === rutaPedida) ?? permitidas.find((s) => !s.oculta);
     if (!seccion) {
         mostrarSinPermiso();
         return;
@@ -157,14 +166,14 @@ function dibujar(mensajeLogin) {
         if (e.key === "Escape") panel.classList.remove("menu-abierto");
     });
 
-    limpiarVista = seccion.vista(contenido, { usuario });
+    limpiarVista = seccion.vista(contenido, { usuario, parametros: new URLSearchParams(consulta) });
 }
 
 function lateral(permitidas, actual) {
     return el("aside", { class: "lateral", id: "lateral" },
         el("a", { class: "marca", href: "#/" }, logo(), "SafeBand"),
         el("nav", { class: "menu", "aria-label": "Secciones" },
-            permitidas.map((s) =>
+            permitidas.filter((s) => !s.oculta).map((s) =>
                 el("a", {
                     href: `#/${s.ruta}`,
                     "aria-current": s === actual ? "page" : null,

@@ -4,6 +4,7 @@
 // ============================================================
 
 import { el, hora, haceCuanto } from "./ui.js";
+import { etiquetaHorario } from "./horario.js";
 
 export const MINUTOS_SIN_SENAL = 5;   // los nodos mandan cada 10 s: 5 min sin lecturas = no está cerca de ningún nodo
 
@@ -16,21 +17,29 @@ export const ESTADOS = {
     nunca:      { orden: 4, texto: "Sin detectar",    clase: "neutra" },
     sinPulsera: { orden: 5, texto: "Sin pulsera",     clase: "neutra" },
     enSalon:    { orden: 6, texto: "En el salón",     clase: "ok" },
+    recogido:   { orden: 7, texto: "Entregado",       clase: "neutra" },
 };
 
 /** Estados que no se dibujan en el plano (no hay una ubicación actual). */
-const SIN_UBICACION = ["sinSenal", "nunca", "sinPulsera"];
+const SIN_UBICACION = ["sinSenal", "nunca", "sinPulsera", "recogido"];
 
 /** Estado de un alumno; salonId = zona del salón de su grupo (null si no tiene). */
 export function estadoDe(a, salonId) {
     const u = a.ultima;
+    if (u?.sos) return "sos";
+    if (a.recogida) return "recogido";   // ya salió con quien debía: no requiere atención
     if (!a.pulsera) return "sinPulsera";
     if (!u) return "nunca";
-    if (u.sos) return "sos";
     if ((Date.now() - new Date(u.timestamp).getTime()) / 60000 > MINUTOS_SIN_SENAL) return "sinSenal";
     if (!u.puesta) return "quitada";
     if (salonId != null && u.zonaId === salonId && !u.senalDebil) return "enSalon";
     return "fuera";
+}
+
+/** Agrega `recogida` (la entrega de hoy, de GET /api/recogidas) a cada alumno que ya fue entregado. */
+export function marcarRecogidos(alumnos, recogidas) {
+    const porAlumno = new Map(recogidas.filter((r) => r.resultado === "Entregado").map((r) => [r.alumnoId, r]));
+    return alumnos.map((a) => ({ ...a, recogida: porAlumno.get(a.id) ?? null }));
 }
 
 /** Agrega `estado` a cada alumno y los ordena: los que requieren atención primero. */
@@ -47,33 +56,40 @@ export function cifra(valor, texto, clase) {
 }
 
 /** Fila de la tabla de alumnos. conGrupo: agrega la columna "Grupo" (panel de la escuela). */
-export function filaAlumno(a, { conGrupo = false } = {}) {
+export function filaAlumno(a, { conGrupo = false, alHorario = null } = {}) {
     const u = a.ultima;
     const e = ESTADOS[a.estado];
     return el("tr", {},
         el("td", { class: "principal" }, a.nombre),
         conGrupo && el("td", { "data-etiqueta": "Grupo" }, a.grupo ?? el("span", { class: "secundario" }, "Sin grupo")),
         el("td", { "data-etiqueta": "Dónde" },
-            !u ? el("span", { class: "secundario" }, "—")
+            a.estado === "recogido" ? `Salió ${hora(a.recogida.hora)} con ${a.recogida.persona}`
+                : !u ? el("span", { class: "secundario" }, "—")
                 : a.estado === "sinSenal" ? `Último: ${u.zona}`
-                : u.senalDebil ? `Cerca de ${u.zona}` : u.zona),
+                : u.senalDebil ? `Cerca de ${u.zona}` : u.zona,
+            a.pulsera && el("div", {},
+                el("a", { class: "enlace-busqueda", href: `#/busqueda?alumno=${a.id}` }, "Buscar en vivo"))),
         el("td", { "data-etiqueta": "Visto", class: "sin-corte" },
             u ? el("span", { title: hora(u.timestamp) }, haceCuanto(u.timestamp)) : "—"),
         el("td", { "data-etiqueta": "Estado" },
             el("div", { class: "etiquetas" },
                 el("span", { class: `etiqueta ${e.clase}` }, e.texto),
                 u && !u.puesta && a.estado !== "quitada" && el("span", { class: "etiqueta alerta" }, "Pulsera quitada"),
-                u?.bateriaBaja && el("span", { class: "etiqueta alerta" }, "Batería baja"))));
+                u?.bateriaBaja && el("span", { class: "etiqueta alerta" }, "Batería baja"),
+                etiquetaHorario(a.horario))),
+        alHorario && el("td", { class: "acciones" },
+            el("button", { type: "button", class: "boton boton-enlace", "aria-label": `Horario de ${a.nombre}`, onclick: () => alHorario(a) }, "Horario")));
 }
 
 /** Encabezado de la tabla de alumnos. */
-export function encabezadoTabla({ conGrupo = false } = {}) {
+export function encabezadoTabla({ conGrupo = false, conAcciones = false } = {}) {
     return el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "Alumno"),
         conGrupo && el("th", { scope: "col" }, "Grupo"),
         el("th", { scope: "col" }, "Dónde"),
         el("th", { scope: "col" }, "Visto"),
-        el("th", { scope: "col" }, "Estado")));
+        el("th", { scope: "col" }, "Estado"),
+        conAcciones && el("th", { scope: "col" }, el("span", { class: "oculto-visual" }, "Acciones"))));
 }
 
 /**

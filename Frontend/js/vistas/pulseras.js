@@ -3,12 +3,14 @@
 // - Lista con búsqueda y filtro Todas / Asignadas / Libres.
 // - "Última señal": detecta pulseras que no han reportado (batería, daño, no la traen).
 // - Registrar / editar (identificador BLE, UID NFC y alumno en la misma operación).
+// - Tipo: fija (el niño tiene la suya) o del día (se queda en la escuela y se asigna cada mañana en «Pulseras del día»).
 // - Dar de baja (perdida o dañada: queda libre) y reactivar.
 // API: /api/pulseras, /api/alumnos
 // ============================================================
 
 import { api } from "../api.js";
 import { el, icono, avisoBreve, confirmar, campo, crearCajon, normalizar, haceCuanto } from "../ui.js";
+import { botonLeerTerminal } from "../nfc.js";
 
 const HORAS_SIN_SENAL = 24;   // una pulsera asignada sin señal en más de esto se marca para revisar
 
@@ -100,6 +102,7 @@ export function vistaPulseras(contenedor) {
                 !p.activa && el("span", { class: "etiqueta neutra", style: "margin-left:8px" }, "Dada de baja")),
             el("td", { "data-etiqueta": "NFC", class: "num" }, p.uidNfc ?? "—"),
             el("td", { "data-etiqueta": "Alumno" },
+                p.delDia && el("span", { class: "etiqueta neutra", style: "margin-right:6px" }, "Del día"),
                 p.alumno ?? (p.activa ? el("span", { class: "etiqueta ok" }, "Libre") : "—")),
             el("td", { "data-etiqueta": "Última señal", class: "sin-corte" }, ultimaSenal(p)),
             el("td", { class: "acciones" },
@@ -120,11 +123,20 @@ export function vistaPulseras(contenedor) {
         }), { ancho: true, ayuda: "El nombre que la pulsera anuncia por Bluetooth (formato SB-XXXX), configurado en su firmware." });
         const uid = campo("p-uid", "UID del sticker NFC", el("input", {
             id: "p-uid", autocomplete: "off", placeholder: "04A1B2C3D4E5F6", value: pulsera?.uidNfc ?? "",
-        }), { opcional: true, ancho: true, ayuda: "El número del sticker NFC de la pulsera. Lo usará la terminal de la tienda." });
+        }), { opcional: true, ancho: true, ayuda: "El número del sticker NFC de la pulsera: el niño lo acerca a la terminal de recogida (y a la de la tienda)." });
+        uid.nodo.append(botonLeerTerminal(uid.input));
         const selectorAlumno = el("select", { id: "p-alumno" }, el("option", { value: "" }, "Cargando alumnos…"));
         const alumno = campo("p-alumno", "Alumno", selectorAlumno, {
             ancho: true, ayuda: "Solo aparecen los alumnos que todavía no tienen pulsera.",
         });
+        const casillaDelDia = el("input", { type: "checkbox", checked: pulsera?.delDia ?? false });
+        const delDia = el("div", { class: "ancho" },
+            el("label", { class: "casilla" }, casillaDelDia, "Pulsera del día"),
+            el("p", { class: "ayuda-campo" },
+                "Se queda en la escuela: cada mañana el personal se la da a cualquier niño en «Pulseras del día» y se libera sola al entregarlo."));
+        const mostrarAlumno = () => { alumno.nodo.hidden = casillaDelDia.checked; };
+        casillaDelDia.addEventListener("change", mostrarAlumno);
+        mostrarAlumno();
 
         const avisoForm = el("div", { class: "aviso aviso-error", role: "alert", hidden: true });
         const botonGuardar = el("button", { type: "submit", class: "boton boton-primario" }, editando ? "Guardar cambios" : "Registrar pulsera");
@@ -138,7 +150,7 @@ export function vistaPulseras(contenedor) {
             subtitulo: editando ? "Corrige sus datos o cambia de alumno." : "Da de alta una pulsera y, si ya sabes de quién es, asígnala.",
             contenido: [
                 avisoForm,
-                el("div", { class: "grupo-campos" }, idBle.nodo, uid.nodo, alumno.nodo),
+                el("div", { class: "grupo-campos" }, idBle.nodo, uid.nodo, delDia, alumno.nodo),
                 editando && el("p", { class: "ayuda-campo" },
                     pulsera.ultimaLectura ? `Última señal recibida ${haceCuanto(pulsera.ultimaLectura)}.` : "Esta pulsera todavía no ha sido detectada por ningún nodo."),
             ],
@@ -158,12 +170,12 @@ export function vistaPulseras(contenedor) {
         try {
             const alumnos = await api("/api/alumnos");
             const opciones = [el("option", { value: "" }, "Libre (sin alumno)")];
-            if (pulsera?.alumnoId) opciones.push(el("option", { value: pulsera.alumnoId }, `${pulsera.alumno} (el actual)`));
+            if (pulsera?.alumnoId && !pulsera.delDia) opciones.push(el("option", { value: pulsera.alumnoId }, `${pulsera.alumno} (el actual)`));
             for (const a of alumnos.filter((a) => !a.pulsera))
                 opciones.push(el("option", { value: a.id, "data-nombre": `${a.nombres} ${a.apellidoPaterno}` },
                     `${a.apellidoPaterno}${a.apellidoMaterno ? " " + a.apellidoMaterno : ""}, ${a.nombres}`));
             selectorAlumno.replaceChildren(...opciones);
-            selectorAlumno.value = String(pulsera?.alumnoId ?? "");
+            selectorAlumno.value = String(pulsera?.delDia ? "" : pulsera?.alumnoId ?? "");
             selectorAlumno.disabled = editando && !pulsera.activa;   // una pulsera dada de baja no se asigna
         } catch (e) {
             mostrarAvisoForm(`No se pudo cargar la lista de alumnos: ${e.message}`);
@@ -172,10 +184,12 @@ export function vistaPulseras(contenedor) {
         async function guardar(evento) {
             evento.preventDefault();
             limpiarErrores();
-            const alumnoId = selectorAlumno.value ? Number(selectorAlumno.value) : null;
+            const esDelDia = casillaDelDia.checked;
+            const alumnoId = esDelDia ? null : selectorAlumno.value ? Number(selectorAlumno.value) : null;
 
-            // Quitarle la pulsera a un niño es delicado: se confirma
-            if (editando && pulsera.alumnoId && alumnoId !== pulsera.alumnoId) {
+            // Quitarle la pulsera a un niño es delicado: se confirma (una del día no cambia de niño desde aquí,
+            // salvo que deje de ser del día)
+            if (editando && pulsera.alumnoId && alumnoId !== pulsera.alumnoId && !(esDelDia && pulsera.delDia)) {
                 const ok = await confirmar({
                     titulo: `¿Quitarle la pulsera a ${pulsera.alumno}?`,
                     mensaje: alumnoId
@@ -190,7 +204,7 @@ export function vistaPulseras(contenedor) {
             botonGuardar.disabled = true;
             botonGuardar.textContent = "Guardando…";
             try {
-                const datos = { identificadorBle: idBle.input.value.trim(), uidNfc: uid.input.value.trim() || null, alumnoId };
+                const datos = { identificadorBle: idBle.input.value.trim(), uidNfc: uid.input.value.trim() || null, alumnoId, delDia: esDelDia };
                 if (editando) await api(`/api/pulseras/${pulsera.id}`, { metodo: "PUT", cuerpo: datos });
                 else await api("/api/pulseras", { metodo: "POST", cuerpo: datos });
                 cerrar();

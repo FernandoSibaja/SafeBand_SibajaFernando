@@ -8,7 +8,8 @@
 import { api } from "../api.js";
 import { el } from "../ui.js";
 import { dibujarPlano } from "../plano.js";
-import { clasificar, cifra, filaAlumno, encabezadoTabla, marcadoresEnPlano } from "../estado-alumnos.js";
+import { abrirHorario } from "../horario.js";
+import { clasificar, cifra, filaAlumno, encabezadoTabla, marcadoresEnPlano, marcarRecogidos } from "../estado-alumnos.js";
 
 const INTERVALO_MS = 10000;
 
@@ -37,10 +38,12 @@ export function vistaMiGrupo(contenedor) {
 
     async function cargar() {
         try {
-            const [grupos, planoNuevo] = await Promise.all([
+            const [gruposApi, planoNuevo, recogidas] = await Promise.all([
                 api("/api/mi-grupo"),
                 plano ? plano : api("/api/plano").catch(() => null),
+                api("/api/recogidas").catch(() => []),
             ]);
+            const grupos = gruposApi.map((g) => ({ ...g, alumnos: marcarRecogidos(g.alumnos, recogidas) }));
             plano = planoNuevo;
             if (detenido) return;
             aviso.hidden = true;
@@ -64,7 +67,7 @@ export function vistaMiGrupo(contenedor) {
                 "La dirección debe asignarte como maestro titular en «Grupos»."));
             return;
         }
-        lista.replaceChildren(...grupos.map((g) => tarjetaGrupo(g, plano, soloAtencion)));
+        lista.replaceChildren(...grupos.map((g) => tarjetaGrupo(g, plano, soloAtencion, cargar)));
     }
 
     cargar();
@@ -74,10 +77,10 @@ export function vistaMiGrupo(contenedor) {
 
 // ---------- Un grupo ----------
 
-function tarjetaGrupo(g, plano, soloAtencion) {
+function tarjetaGrupo(g, plano, soloAtencion, recargar) {
     const alumnos = clasificar(g.alumnos, () => g.zonaId);
     const cuenta = (e) => alumnos.filter((a) => a.estado === e).length;
-    const visibles = soloAtencion ? alumnos.filter((a) => a.estado !== "enSalon") : alumnos;
+    const visibles = soloAtencion ? alumnos.filter((a) => a.estado !== "enSalon" && a.estado !== "recogido") : alumnos;
     const hayAlerta = cuenta("sos") > 0;
 
     return el("section", { class: hayAlerta ? "grupo-tarjeta sos" : "grupo-tarjeta", "aria-label": `Grupo ${g.nombre}` },
@@ -95,7 +98,8 @@ function tarjetaGrupo(g, plano, soloAtencion) {
             g.zonaId != null && cifra(`${cuenta("enSalon")} de ${alumnos.length}`, "en el salón", "ok"),
             cifra(cuenta("fuera"), "fuera del salón", cuenta("fuera") ? "azul" : null),
             cifra(cuenta("sinSenal"), "sin señal", cuenta("sinSenal") ? "alerta" : null),
-            cifra(cuenta("quitada"), "pulsera quitada", cuenta("quitada") ? "alerta" : null)),
+            cifra(cuenta("quitada"), "pulsera quitada", cuenta("quitada") ? "alerta" : null),
+            cifra(cuenta("recogido"), "ya entregados")),
 
         planoDelGrupo(g, alumnos, plano),
 
@@ -104,8 +108,8 @@ function tarjetaGrupo(g, plano, soloAtencion) {
             : visibles.length === 0
                 ? el("p", { class: "secundario" }, "Todos están en el salón.")
                 : el("table", { class: "tabla-tarjetas" },
-                    encabezadoTabla(),
-                    el("tbody", {}, visibles.map((a) => filaAlumno(a)))));
+                    encabezadoTabla({ conAcciones: true }),
+                    el("tbody", {}, visibles.map((a) => filaAlumno(a, { alHorario: (x) => abrirHorario(x.id, { alGuardar: recargar }) })))));
 }
 
 // ---------- Plano: un punto por alumno detectado hace poco ----------

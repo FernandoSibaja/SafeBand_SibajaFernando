@@ -187,7 +187,8 @@ export function vistaZonas(contenedor) {
         // --- Ubicación en el plano (rectángulo en metros) ---
         const enPlano = el("input", { type: "checkbox", checked: zona?.plano != null });
         const casillaPlano = el("label", { class: "casilla ancho" }, enPlano, "Dibujar esta zona en el plano");
-        const numero = (id, valor, min) => el("input", { id, type: "number", inputmode: "decimal", min, max: 1000, step: 0.5, value: valor ?? "" });
+        // step 0.01: se capturan centímetros (2.92 m); con 0.5 el navegador obligaba a redondear y las zonas no cuadraban
+        const numero = (id, valor, min) => el("input", { id, type: "number", inputmode: "decimal", min, max: 1000, step: 0.01, value: valor ?? "" });
         const px = campo("z-x", "X (desde la izquierda)", numero("z-x", zona?.plano?.x ?? 0, 0));
         const py = campo("z-y", "Y (desde arriba)", numero("z-y", zona?.plano?.y ?? 0, 0));
         const pancho = campo("z-ancho", "Ancho", numero("z-ancho", zona?.plano?.ancho ?? 8, 0.5));
@@ -329,7 +330,7 @@ export function vistaZonas(contenedor) {
         const zonasDibujadas = zonasEnPlano(zonas.filter((z) => z.activa));
         const enPlanoN = el("input", { type: "checkbox", checked: nodo?.posicion != null });
         const casillaPlanoN = el("label", { class: "casilla ancho" }, enPlanoN, "Ubicar este nodo en el plano");
-        const numeroN = (id, valor) => el("input", { id, type: "number", inputmode: "decimal", min: 0, max: 1000, step: 0.1, value: valor ?? "" });
+        const numeroN = (id, valor) => el("input", { id, type: "number", inputmode: "decimal", min: 0, max: 1000, step: 0.01, value: valor ?? "" });
         const nx = campo("n-x", "X (desde la izquierda)", numeroN("n-x", nodo?.posicion?.x));
         const ny = campo("n-y", "Y (desde arriba)", numeroN("n-y", nodo?.posicion?.y));
         const previaN = el("div", { class: "plano-marco plano-previa" });

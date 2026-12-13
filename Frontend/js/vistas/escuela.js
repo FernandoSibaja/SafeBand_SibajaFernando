@@ -9,7 +9,7 @@
 import { api } from "../api.js";
 import { el, normalizar } from "../ui.js";
 import { dibujarPlano } from "../plano.js";
-import { clasificar, cifra, filaAlumno, encabezadoTabla, marcadoresEnPlano } from "../estado-alumnos.js";
+import { clasificar, cifra, filaAlumno, encabezadoTabla, marcadoresEnPlano, marcarRecogidos } from "../estado-alumnos.js";
 
 const INTERVALO_MS = 10000;
 const AGRUPAR_DESDE = 8;       // con tantos niños en una zona, el plano muestra el número en lugar de cada uno
@@ -46,10 +46,12 @@ export function vistaEscuela(contenedor) {
 
     async function cargar() {
         try {
-            const [lista, planoNuevo] = await Promise.all([
+            const [listaApi, planoNuevo, recogidas] = await Promise.all([
                 api("/api/escuela"),
                 plano ? plano : api("/api/plano").catch(() => null),
+                api("/api/recogidas").catch(() => []),
             ]);
+            const lista = marcarRecogidos(listaApi, recogidas);
             plano = planoNuevo;
             if (detenido) return;
             aviso.hidden = true;
@@ -96,7 +98,7 @@ export function vistaEscuela(contenedor) {
         const filtrados = todos.filter((a) =>
             (!texto || normalizar(a.nombre).includes(texto))
             && (grupo === "" || (grupo === SIN_GRUPO ? a.grupoId == null : String(a.grupoId) === grupo))
-            && (!casillaAtencion.checked || a.estado !== "enSalon"));
+            && (!casillaAtencion.checked || (a.estado !== "enSalon" && a.estado !== "recogido")));
 
         cuerpo.replaceChildren(
             sos.length > 0 && el("div", { class: "alerta-sos", role: "alert" },
@@ -109,6 +111,7 @@ export function vistaEscuela(contenedor) {
                 cifra(cuenta("fuera"), "fuera de su salón", cuenta("fuera") ? "azul" : null),
                 cifra(cuenta("sinSenal"), "sin señal", cuenta("sinSenal") ? "alerta" : null),
                 cifra(cuenta("quitada"), "pulsera quitada", cuenta("quitada") ? "alerta" : null),
+                cifra(cuenta("recogido"), "ya entregados"),
                 cifra(todos.filter((a) => a.ultima?.bateriaBaja).length, "batería baja",
                     todos.some((a) => a.ultima?.bateriaBaja) ? "alerta" : null)),
 

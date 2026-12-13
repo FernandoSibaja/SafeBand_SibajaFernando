@@ -8,6 +8,7 @@
 // ============================================================
 
 import { api } from "../api.js";
+import { abrirHorario } from "../horario.js";
 import { el, icono, avisoBreve, confirmar, edad, campo, crearCajon, normalizar } from "../ui.js";
 
 const OPCION_NUEVA = "nueva";   // valor del selector para "Registrar una pulsera nueva"
@@ -98,7 +99,12 @@ export function vistaAlumnos(contenedor) {
                     type: "button", class: "boton boton-enlace",
                     "aria-label": `Editar a ${a.nombres} ${a.apellidoPaterno}`,
                     onclick: () => abrirFormulario(a),
-                }, "Editar")));
+                }, "Editar"),
+                a.activo && el("button", {
+                    type: "button", class: "boton boton-enlace",
+                    "aria-label": `Horario de ${a.nombres} ${a.apellidoPaterno}`,
+                    onclick: () => abrirHorario(a.id),
+                }, "Horario")));
     }
 
     // ---------- Formulario (panel lateral) ----------
@@ -168,7 +174,7 @@ export function vistaAlumnos(contenedor) {
         // Opciones del selector de pulsera
         let libres = [];
         try {
-            libres = await api("/api/pulseras?sinAsignar=true");
+            libres = (await api("/api/pulseras?sinAsignar=true")).filter((p) => !p.delDia);   // las del día se asignan cada mañana
         } catch (e) {
             mostrarAvisoForm(`No se pudieron cargar las pulseras libres: ${e.message}`);
         }

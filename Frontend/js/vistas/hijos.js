@@ -7,6 +7,7 @@
 import { api } from "../api.js";
 import { el, hora, haceCuanto, fechaHora, esReciente, avisoBreve, confirmar } from "../ui.js";
 import { dibujarPlano } from "../plano.js";
+import { abrirHorario, horaCorta } from "../horario.js";
 
 const INTERVALO_MS = 10000;
 const MINUTOS_RECIENTE = 30;   // si la última detección es más vieja, se dice "último lugar donde se detectó"
@@ -29,7 +30,9 @@ export function vistaHijos(contenedor) {
     let detenido = false;
     let plano = null;   // { ancho, alto, zonas }; null mientras no se haya podido cargar
     let escuela = null; // { nombre, telefono } para "Llamar a la escuela"
-    let alertas = [];   // SOS activos de sus hijos (hora y lugar donde lo pidió)
+    let alertas = [];   // alertas activas de sus hijos: SOS, pulsera quitada y sin señal
+    let busquedas = []; // búsquedas en vivo activas de sus hijos
+    let recogidas = []; // con quién salieron hoy
 
     async function cargar() {
         // "Hoy" según la hora del celular del padre: desde la medianoche local
@@ -38,15 +41,19 @@ export function vistaHijos(contenedor) {
         try {
             // El plano casi nunca cambia: se pide hasta conseguirlo y luego se reutiliza.
             // Si falla, las tarjetas se muestran solo con texto.
-            const [hijos, planoNuevo, escuelaNueva, alertasNuevas] = await Promise.all([
+            const [hijos, planoNuevo, escuelaNueva, alertasNuevas, busquedasNuevas, recogidasNuevas] = await Promise.all([
                 api(`/api/mis-hijos?desde=${encodeURIComponent(medianoche.toISOString())}`),
                 plano ? plano : api("/api/plano").catch(() => null),
                 escuela ? escuela : api("/api/datos-escuela").catch(() => null),
                 api("/api/alertas?activas=true").catch(() => alertas),
+                api("/api/busquedas").catch(() => busquedas),
+                api(`/api/recogidas?desde=${encodeURIComponent(medianoche.toISOString())}`).catch(() => recogidas),
             ]);
             plano = planoNuevo;
             escuela = escuelaNueva;
             alertas = alertasNuevas;
+            busquedas = busquedasNuevas;
+            recogidas = recogidasNuevas;
             if (detenido) return;
             aviso.hidden = true;
             indicador.classList.remove("desconectado");
@@ -68,7 +75,8 @@ export function vistaHijos(contenedor) {
                 "La escuela debe agregarte como tutor de tus hijos. Si crees que es un error, comunícate con la escuela."));
             return;
         }
-        lista.replaceChildren(...hijos.map((h) => tarjeta(h, plano, alertas.find((a) => a.alumnoId === h.alumnoId), escuela)));
+        lista.replaceChildren(...hijos.map((h) => tarjeta(h, plano, alertas.filter((a) => a.alumnoId === h.alumnoId), escuela,
+            busquedas.find((b) => b.alumnoId === h.alumnoId), recogidas.find((r) => r.alumnoId === h.alumnoId), cargar)));
     }
 
     cargar();
@@ -76,8 +84,12 @@ export function vistaHijos(contenedor) {
     return () => { detenido = true; clearInterval(temporizador); };
 }
 
-function tarjeta(h, plano, alertaSos, escuela) {
+function tarjeta(h, plano, alertasHijo, escuela, busqueda, recogida, recargar) {
     const u = h.ultima;
+    const alertaSos = alertasHijo.find((a) => a.tipo === "Sos");
+    const sinSenal = alertasHijo.find((a) => a.tipo === "SinSenal");
+    const quitada = alertasHijo.find((a) => a.tipo === "PulseraQuitada");
+    const salida = alertasHijo.find((a) => a.tipo === "SalidaSinRecogida");
     const reciente = u && (Date.now() - new Date(u.timestamp).getTime()) / 60000 < MINUTOS_RECIENTE;
 
     return el("article", { class: u?.sos ? "hijo-tarjeta sos" : "hijo-tarjeta", "aria-label": h.nombre },
@@ -98,6 +110,22 @@ function tarjeta(h, plano, alertaSos, escuela) {
             escuela?.telefono && el("a", { class: "boton boton-blanco", href: `tel:${escuela.telefono.replace(/[^0-9+]/g, "")}` },
                 `Llamar a la escuela · ${escuela.telefono}`)),
 
+        // Ya salió de la escuela con alguien autorizado
+        recogida && el("p", { class: "aviso aviso-info" },
+            el("strong", {}, `Salió de la escuela a las ${hora(recogida.hora)} `),
+            `con ${recogida.persona}${recogida.parentesco ? ` (${recogida.parentesco})` : ""}.`),
+
+        // Avisos que la escuela está atendiendo (no son urgentes como el SOS)
+        salida && el("p", { class: "alerta-hijo", role: "status" },
+            el("strong", {}, "Dejó de detectarse en la salida "),
+            `a las ${hora(salida.inicio)} y no hay una recogida registrada. La escuela ya recibió el aviso.`),
+        sinSenal && el("p", { class: "alerta-hijo", role: "status" },
+            el("strong", {}, "Su pulsera dejó de detectarse "),
+            `a las ${hora(sinSenal.inicio)}${sinSenal.zona ? `, en ${sinSenal.zona}` : ""}. La escuela ya recibió el aviso.`),
+        quitada && el("p", { class: "alerta-hijo", role: "status" },
+            el("strong", {}, "Se quitó la pulsera "),
+            `a las ${hora(quitada.inicio)}${quitada.zona ? ` en ${quitada.zona}` : ""}. La escuela ya recibió el aviso.`),
+
         el("div", { class: "hijo-ahora" },
             !u
                 ? el("p", { class: "secundario" }, h.pulsera
@@ -109,13 +137,29 @@ function tarjeta(h, plano, alertaSos, escuela) {
                     el("p", { class: "secundario" },
                         esReciente(u.timestamp) ? `${haceCuanto(u.timestamp)} (${hora(u.timestamp)})` : `el ${fechaHora(u.timestamp)}`),
                     el("div", { class: "etiquetas", style: "margin-top:10px" },
-                        u.puesta
-                            ? el("span", { class: "etiqueta ok" }, "Pulsera puesta")
-                            : el("span", { class: "etiqueta alerta" }, "Pulsera quitada"),
+                        // Con la correa normal (sin reed) la pulsera siempre dice "puesta": solo se avisa lo contrario
+                        !u.puesta && el("span", { class: "etiqueta alerta" }, "Pulsera quitada"),
                         u.bateriaBaja && el("span", { class: "etiqueta alerta" }, "Batería baja")),
                 ]),
 
         u && planoDelHijo(h, u, reciente, plano),
+
+        // Búsqueda en vivo: si ya hay una (p. ej. la inició un SOS) se entra a verla; si no, se puede iniciar
+        busqueda
+            ? el("div", { class: "aviso aviso-info busqueda-acciones" },
+                el("span", {}, el("strong", {}, "Búsqueda en vivo activa. "), "Se ve su ubicación cada segundo."),
+                el("a", { class: "boton boton-primario", href: `#/busqueda?id=${busqueda.id}` }, "Ver en vivo"))
+            : h.pulsera && el("div", { class: "busqueda-acciones" },
+                el("a", { class: "boton boton-sutil", href: `#/busqueda?alumno=${h.alumnoId}` }, "Buscar en vivo")),
+
+        // Su horario: el padre captura los días que entra antes o sale más tarde
+        el("div", { class: "hijo-horario" },
+            el("p", {},
+                el("strong", {}, "Horario de hoy: "),
+                h.horario ? `${horaCorta(h.horario.entrada)} a ${horaCorta(h.horario.salida)}` : "no hay clases",
+                h.horario?.especial && el("span", { class: "etiqueta azul", style: "margin-left:8px" }, "Distinto al normal")),
+            el("button", { type: "button", class: "boton boton-sutil", onclick: () => abrirHorario(h.alumnoId, { alGuardar: recargar }) },
+                "Cambiar horario")),
 
         el("section", { class: "recorrido", "aria-label": `Recorrido de hoy de ${h.nombre}` },
             el("h3", {}, "Hoy"),
@@ -140,11 +184,11 @@ function tarjetaTelegram() {
         caja.hidden = false;
         if (estado.vinculado) {
             caja.replaceChildren(
-                el("p", {}, el("strong", {}, "Recibes avisos por Telegram. "), "Te llegará un mensaje si alguno de tus hijos pide ayuda."),
+                el("p", {}, el("strong", {}, "Recibes avisos por Telegram. "), "Te llegará un mensaje si alguno de tus hijos pide ayuda, se quita la pulsera o deja de detectarse."),
                 el("button", { type: "button", class: "boton boton-sutil", onclick: desvincular }, "Dejar de recibirlos"));
         } else {
             caja.replaceChildren(
-                el("p", {}, el("strong", {}, "¿Quieres enterarte al momento? "), "Recibe un mensaje en Telegram si alguno de tus hijos pide ayuda (SOS)."),
+                el("p", {}, el("strong", {}, "¿Quieres enterarte al momento? "), "Recibe un mensaje en Telegram si alguno de tus hijos pide ayuda (SOS), se quita la pulsera o deja de detectarse."),
                 el("button", { type: "button", class: "boton boton-primario", onclick: vincular }, "Recibir avisos por Telegram"));
         }
     }

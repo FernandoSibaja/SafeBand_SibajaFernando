@@ -81,8 +81,8 @@ public static class AlumnosEndpoints
 
         Aplicar(alumno, req, matricula);
 
-        // La pulsera que tenía y ya no es la elegida queda libre
-        var actuales = await db.Pulseras.Where(p => p.AlumnoId == id && p.Activa).ToListAsync();
+        // La pulsera fija que tenía y ya no es la elegida queda libre (la del día se maneja en «Pulseras del día»)
+        var actuales = await db.Pulseras.Where(p => p.AlumnoId == id && p.Activa && !p.DelDia).ToListAsync();
         foreach (var p in actuales.Where(p => p.Id != req.PulseraId))
             p.AlumnoId = null;
         if (nueva is not null) nueva.AlumnoId = id;
@@ -125,6 +125,8 @@ public static class AlumnosEndpoints
             return (null, Results.BadRequest(new { error = $"La pulsera {pulseraId} no existe." }));
         if (!p.Activa)
             return (null, Results.BadRequest(new { error = $"La pulsera {p.IdentificadorBle} está dada de baja." }));
+        if (p.DelDia)
+            return (null, Results.BadRequest(new { error = $"La pulsera {p.IdentificadorBle} es del día: se asigna cada mañana en «Pulseras del día»." }));
         if (p.AlumnoId is not null && p.AlumnoId != alumnoId)
             return (null, Results.Conflict(new
             {
@@ -158,7 +160,7 @@ public static class AlumnosEndpoints
             a.Id, a.Nombres, a.ApellidoPaterno, a.ApellidoMaterno, a.FechaNacimiento,
             a.Matricula, a.Activo,
             DateTime.SpecifyKind(a.FechaAlta, DateTimeKind.Utc),
-            a.Pulseras.Where(p => p.Activa)
+            a.Pulseras.Where(p => p.Activa && !p.DelDia)   // su pulsera fija (la del día se ve en «Pulseras del día»)
                 .Select(p => new PulseraResumen(p.Id, p.IdentificadorBle))
                 .FirstOrDefault(),
             a.Grupo == null ? null : new GrupoResumen(a.Grupo.Id, a.Grupo.Nombre)));

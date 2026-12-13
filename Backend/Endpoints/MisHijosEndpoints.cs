@@ -46,13 +46,16 @@ public static class MisHijosEndpoints
             .ToListAsync();
 
         var ctx = await Detecciones.CargarContexto(db, config);
+        var local = HoraEscuela.Local(DateTime.UtcNow, config);
+        var escuela = await Horarios.DeLaEscuela(db, config);
+        var especiales = await Horarios.Especiales(db, escuela, local.DayOfWeek, hijos.Select(h => h.AlumnoId));
 
         var resultado = new List<MiHijoResponse>();
         foreach (var h in hijos)
         {
             var ultima = await Detecciones.Ultima(db, h.AlumnoId, ctx);
             var recorrido = ArmarRecorrido(await Detecciones.ZonasPorMomento(db, h.AlumnoId, desdeUtc, MaxLecturasRecorrido, ctx));
-            resultado.Add(new MiHijoResponse(h.AlumnoId, h.Nombre, h.Parentesco, h.Pulsera, ultima, recorrido));
+            resultado.Add(new MiHijoResponse(h.AlumnoId, h.Nombre, h.Parentesco, h.Pulsera, ultima, recorrido, Horarios.Hoy(h.AlumnoId, local, escuela, especiales)));
         }
         return Results.Ok(resultado);
     }

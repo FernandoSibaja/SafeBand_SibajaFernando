@@ -55,7 +55,11 @@ public static class PulserasEndpoints
         var errorAlumno = await ValidarAlumno(db, req.AlumnoId, pulseraId: null);
         if (errorAlumno is not null) return errorAlumno;
 
-        var pulsera = new Pulsera { IdentificadorBle = idBle, UidNfc = uid, AlumnoId = req.AlumnoId, FechaAlta = DateTime.UtcNow };
+        // Una pulsera del día se da de alta libre: se asigna cada mañana en «Pulseras del día»
+        if (req.DelDia && req.AlumnoId is not null)
+            return Results.BadRequest(new { error = "Una pulsera del día se da de alta sin alumno; se asigna cada mañana en «Pulseras del día»." });
+
+        var pulsera = new Pulsera { IdentificadorBle = idBle, UidNfc = uid, AlumnoId = req.AlumnoId, DelDia = req.DelDia, FechaAlta = DateTime.UtcNow };
         db.Pulseras.Add(pulsera);
         await db.SaveChangesAsync();  
 
@@ -79,12 +83,23 @@ public static class PulserasEndpoints
         if (!pulsera.Activa && req.AlumnoId is not null)
             return Results.BadRequest(new { error = $"La pulsera {pulsera.IdentificadorBle} está dada de baja; reactívala para asignarla." });
 
-        var errorAlumno = await ValidarAlumno(db, req.AlumnoId, pulseraId: id);
-        if (errorAlumno is not null) return errorAlumno;
-
         pulsera.IdentificadorBle = idBle;
         pulsera.UidNfc = uid;
-        pulsera.AlumnoId = req.AlumnoId;
+
+        if (req.DelDia)
+        {
+            // Del día: el alumno no se cambia aquí (se asigna y libera en «Pulseras del día»); si era fija, queda libre
+            if (!pulsera.DelDia) { pulsera.AlumnoId = null; pulsera.AsignadaDesde = null; }
+            pulsera.DelDia = true;
+        }
+        else
+        {
+            var errorAlumno = await ValidarAlumno(db, req.AlumnoId, pulseraId: id);
+            if (errorAlumno is not null) return errorAlumno;
+            if (pulsera.DelDia) await Servicios.PulserasDelDia.Liberar(db, pulsera, MotivoLiberacion.Manual, null, DateTime.UtcNow);
+            pulsera.DelDia = false;
+            pulsera.AlumnoId = req.AlumnoId;
+        }
         await db.SaveChangesAsync();
         return Results.NoContent();
     }
@@ -121,6 +136,8 @@ public static class PulserasEndpoints
     {
         var pulsera = await db.Pulseras.Include(p => p.Alumno).FirstOrDefaultAsync(p => p.Id == id);
         if (pulsera is null) return Results.NotFound(new { error = $"No existe la pulsera {id}." });
+        if (pulsera.DelDia)
+            return Results.BadRequest(new { error = $"La pulsera {pulsera.IdentificadorBle} es del día: se asigna en «Pulseras del día»." });
 
 
         if (req.AlumnoId is null)
@@ -164,20 +181,14 @@ public static class PulserasEndpoints
         var pulsera = await db.Pulseras.FindAsync(id);
         if (pulsera is null) return Results.NotFound(new { error = $"No existe la pulsera {id}." });
 
+        await Servicios.PulserasDelDia.Liberar(db, pulsera, MotivoLiberacion.Manual, null, DateTime.UtcNow);
         pulsera.Activa = false;
         pulsera.AlumnoId = null;
         await db.SaveChangesAsync();
         return Results.NoContent();
     }
 
-    private static (string? uid, string? error) NormalizarUid(string? texto)
-    {
-        if (string.IsNullOrWhiteSpace(texto)) return (null, null);
-        var limpio = Regex.Replace(texto, @"[\s:\-]", "").ToUpperInvariant();
-        if (!Regex.IsMatch(limpio, "^[0-9A-F]{8,20}$"))
-            return (null, "El campo 'uidNfc' debe ser hexadecimal (ej. 04A1B2C3D4E5F6).");
-        return (limpio, null);
-    }
+    private static (string? uid, string? error) NormalizarUid(string? texto) => Servicios.Nfc.Normalizar(texto);
 
     private static async Task<string?> BuscarDuplicado(AppDbContext db, string idBle, string? uid, int? idActual)
     {
@@ -185,6 +196,8 @@ public static class PulserasEndpoints
             return $"Ya existe una pulsera con el identificador {idBle}.";
         if (uid is not null && await db.Pulseras.AnyAsync(p => p.UidNfc == uid && p.Id != idActual))
             return $"Ya existe una pulsera con el UID NFC {uid}.";
+        if (uid is not null && await db.PersonasAutorizadas.AnyAsync(p => p.UidNfc == uid))
+            return $"El UID NFC {uid} es la tarjeta de una persona autorizada.";
         return null;
     }
 
@@ -194,5 +207,6 @@ public static class PulserasEndpoints
             DateTime.SpecifyKind(p.FechaAlta, DateTimeKind.Utc),
             p.UltimaLectura == null ? null : DateTime.SpecifyKind(p.UltimaLectura.Value, DateTimeKind.Utc),
             p.AlumnoId,
-            p.Alumno == null ? null : p.Alumno.Nombres + " " + p.Alumno.ApellidoPaterno));
+            p.Alumno == null ? null : p.Alumno.Nombres + " " + p.Alumno.ApellidoPaterno,
+            p.DelDia));
 }

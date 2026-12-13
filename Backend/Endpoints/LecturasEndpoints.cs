@@ -43,11 +43,12 @@ public static class LecturasEndpoints
         {
             NodoId = nodo.Id,
             PulseraId = pulsera.Id,
-            AlumnoId = pulsera.AlumnoId,   /
+            AlumnoId = pulsera.AlumnoId,   
             Rssi = req.Rssi!.Value,
             Puesta = req.Puesta,
             Sos = req.Sos,
             BateriaBaja = req.BateriaBaja,
+            BateriaMv = req.BateriaMv,
             Timestamp = hora
         };
         db.LecturasBle.Add(lectura);
@@ -57,20 +58,30 @@ public static class LecturasEndpoints
         pulsera.UltimaLectura = hora;
 
 
-        Alerta? sosNuevo = null;
-        if (pulsera.AlumnoId is int alumnoId)
-            sosNuevo = await Alertas.ProcesarLectura(db, alumnoId, nodo.ZonaId, req.Sos, req.SosCancelado, ahora);
+        List<Alerta> nuevas = [];
+        await Alertas.Candado.WaitAsync();
+        try
+        {
+            if (pulsera.AlumnoId is int alumnoId)
+                nuevas = await Alertas.ProcesarLectura(db, config, alumnoId, nodo.ZonaId, req.Puesta, req.Sos, req.SosCancelado, ahora);
+            // Un SOS nuevo inicia el modo búsqueda de ese niño
+            foreach (var sos in nuevas.Where(a => a.Tipo == TipoAlerta.Sos))
+                await Busquedas.Iniciar(db, sos.AlumnoId, OrigenBusqueda.Sos, null, ahora);
+            await db.SaveChangesAsync();
+        }
+        finally { Alertas.Candado.Release(); }
 
-        await db.SaveChangesAsync();
+        foreach (var alerta in nuevas)
+            await Avisos.Enviar(db, telegram, config, alerta, $"{http.Scheme}://{http.Host}/");
 
-        if (sosNuevo is not null)
-            await Avisos.Sos(db, telegram, config, sosNuevo, $"{http.Scheme}://{http.Host}/");
 
+        // El nodo lee este encabezado: esas pulseras las manda cada segundo en vez de cada 10 s
+        http.HttpContext.Response.Headers["X-Busqueda"] = await Busquedas.PulserasActivas(db);
 
         var respuesta = new LecturaResponse(
             lectura.Id, nodo.Codigo, nodo.Zona.Nombre, pulsera.IdentificadorBle,
             NombreCompleto(pulsera.Alumno), lectura.Rssi, "dBm",
-            lectura.Puesta, lectura.Sos, lectura.BateriaBaja, lectura.Timestamp);
+            lectura.Puesta, lectura.Sos, lectura.BateriaBaja, lectura.Timestamp, lectura.BateriaMv);
 
         return Results.Created($"/api/lecturas/{lectura.Id}", respuesta);
     }
@@ -90,7 +101,7 @@ public static class LecturasEndpoints
                 l.Id, l.Nodo.Codigo, l.Nodo.Zona.Nombre, l.Pulsera.IdentificadorBle,
                 l.Alumno == null ? null : l.Alumno.Nombres + " " + l.Alumno.ApellidoPaterno,
                 l.Rssi, "dBm", l.Puesta, l.Sos, l.BateriaBaja,
-                DateTime.SpecifyKind(l.Timestamp, DateTimeKind.Utc)))  
+                DateTime.SpecifyKind(l.Timestamp, DateTimeKind.Utc), l.BateriaMv))  
             .ToListAsync();
 
         return Results.Ok(lecturas);
